@@ -4,6 +4,8 @@ import {
   AlertCircle,
   ArrowLeft,
   Briefcase,
+  Building2,
+  FlaskConical,
   Calendar,
   CircleCheck,
   ClipboardList,
@@ -21,19 +23,66 @@ import {
   User,
   Users,
 } from "lucide-react";
-import { createAccount, roleHome } from "../auth/authStore.js";
+import { createAccount, restoreSession, roleHome } from "../auth/authStore.js";
 import TibyanBrandLogo from "../components/TibyanBrandLogo.js";
+import { supabase } from "../lib/supabaseClient.js";
+import { isFacilityRole, uploadFacilityDocument } from "../facility/facilityApi.js";
+
+
+async function uploadProviderDocument(userId, file) {
+  if (!userId || !file) return;
+  const extension = file.name.includes(".") ? `.${file.name.split(".").pop()}` : "";
+  const base = file.name.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 60) || "document";
+  const path = `${userId}/${Date.now()}-${base}${extension}`;
+
+  const upload = await supabase.storage
+    .from("medical-documents")
+    .upload(path, file, { upsert: false, contentType: file.type || undefined });
+  if (upload.error) throw upload.error;
+
+  const existing = await supabase
+    .from("provider_documents")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("file_name", file.name)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (existing.error) throw existing.error;
+
+  if (existing.data?.id) {
+    const updated = await supabase
+      .from("provider_documents")
+      .update({ file_path: path, status: "pending_review" })
+      .eq("id", existing.data.id);
+    if (updated.error) throw updated.error;
+  } else {
+    const inserted = await supabase.from("provider_documents").insert({
+      user_id: userId,
+      document_type: "verification",
+      file_path: path,
+      file_name: file.name,
+      status: "pending_review",
+    });
+    if (inserted.error) throw inserted.error;
+  }
+}
 
 const SPECIALTIES = [
-  "باطنية",
-  "قلبية",
-  "أطفال",
-  "جلدية",
-  "عظام",
+  "الطب العام",
+  "طب الأسرة",
+  "الباطنة",
+  "الأطفال",
+  "القلب",
+  "العيون",
+  "الجلدية",
+  "العظام",
+  "النساء والولادة",
+  "الطب النفسي",
+  "الأسنان",
+  "المختبرات الطبية",
   "مخ وأعصاب",
-  "نساء وتوليد",
   "أنف وأذن وحنجرة",
-  "مختبر (تشخيص مخبري)",
   "أخرى",
 ];
 
@@ -153,13 +202,20 @@ const roleOptions = [
     className: "doctor",
   },
   {
-    value: "pharmacist",
-    label: "صيدلي",
-    icon: PillBottle,
-    description: "إدارة الصيدلية والطلبات",
+    value: "provider",
+    label: "مقدم خدمة صحية",
+    icon: Building2,
+    description: "صيدلية أو عيادة أو مختبر",
     className: "pharmacist",
   },
 ];
+
+const providerOptions = [
+  {value:'pharmacist', label:'صيدلية', icon:PillBottle},
+  {value:'clinic_owner', label:'عيادة', icon:Building2},
+  {value:'lab_owner', label:'مختبر', icon:FlaskConical},
+];
+const isProvider = role => role === 'provider' || providerOptions.some(item => item.value === role);
 
 function SignupLogoSection() {
   return (
@@ -213,6 +269,16 @@ function SignupPage() {
     document.title = "تبيان - إنشاء حساب";
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    restoreSession().then((user) => {
+      if (active && user) navigate(roleHome(user.role), { replace: true });
+    });
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
+
   const [isLoading, setIsLoading] = useState(false);
   const [notice, setNotice] = useState(null);
 
@@ -226,6 +292,7 @@ function SignupPage() {
     specialty: "",
     labName: "",
     labAddress: "",
+    licenseNumber: "",
     birthDate: "",
     gender: "",
     bio: "",
@@ -238,10 +305,14 @@ function SignupPage() {
 
   function handleChange(event) {
     const { name, value } = event.target;
+    const nextValue =
+      name === "password" || name === "confirmPassword"
+        ? value.replace(/\D/g, "").slice(0, 6)
+        : value;
 
     setFormData((current) => ({
       ...current,
-      [name]: value,
+      [name]: nextValue,
     }));
 
     setNotice(null);
@@ -265,6 +336,7 @@ function SignupPage() {
       specialty: "",
       labName: "",
       labAddress: "",
+      licenseNumber: "",
       birthDate: "",
       gender: "",
       bio: "",
@@ -283,33 +355,42 @@ function SignupPage() {
       setNotice({ type: "error", text: "أكمل جميع الحقول المطلوبة." });
       return;
     }
-    if (!email.includes("@")) {
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
       setNotice({ type: "error", text: "أدخل بريدًا إلكترونيًا صحيحًا." });
       return;
     }
     if (formData.password !== formData.confirmPassword) {
-      setNotice({ type: "error", text: "كلمتا المرور غير متطابقتين." });
+      setNotice({ type: "error", text: "رمزا الدخول غير متطابقين." });
       return;
     }
-    if (formData.password.length < 6) {
-      setNotice({ type: "error", text: "كلمة المرور يجب أن تكون 6 أحرف على الأقل." });
+    if (!/^\d{6}$/.test(formData.password)) {
+      setNotice({ type: "error", text: "رمز الدخول يجب أن يكون 6 أرقام بالضبط." });
       return;
     }
     if (formData.role === "doctor" && !formData.specialty) {
       setNotice({ type: "error", text: "اختر التخصص الطبي." });
       return;
     }
-    if (formData.role === "pharmacist" && (!formData.labName.trim() || !formData.labAddress.trim())) {
-      setNotice({ type: "error", text: "أدخل اسم الصيدلية وعنوانها." });
+    if (formData.role === 'provider') { setNotice({type:'error',text:'حدد نوع المنشأة الصحية أولًا.'}); return; }
+    if (isProvider(formData.role) && (!formData.labName.trim() || !formData.labAddress.trim())) {
+      setNotice({ type: "error", text: "أدخل اسم المنشأة وعنوانها." });
       return;
     }
 
+    if (isFacilityRole(formData.role) && (formData.labName.trim().length < 2 || formData.labName.trim().length > 160 || formData.labAddress.trim().length < 3 || formData.labAddress.trim().length > 300)) {
+      setNotice({type:'error',text:'تحقق من اسم المنشأة وعنوانها قبل إنشاء الحساب.'});return;
+    }
+    if (isFacilityRole(formData.role) && formData.licenseNumber.trim().length < 2) {
+      setNotice({type:'error',text:'أدخل رقم الترخيص المهني للمنشأة.'});return;
+    }
+    if (isFacilityRole(formData.role) && formData.documentFile && (formData.documentFile.size>5*1024*1024 || !['application/pdf','image/jpeg','image/png'].includes(formData.documentFile.type))) {
+      setNotice({type:'error',text:'المستند يجب أن يكون PDF أو JPG أو PNG بحجم 5 ميغابايت أو أقل.'});return;
+    }
     setIsLoading(true);
     try {
-      await new Promise((resolve) => window.setTimeout(resolve, 500));
-      const user = createAccount({
+      const user = await createAccount({
         email,
-        password: formData.password,
+        pin: formData.password,
         fullName: formData.fullName.trim(),
         phone: formData.phone.trim(),
         role: formData.role,
@@ -318,17 +399,41 @@ function SignupPage() {
         specialty: formData.specialty || null,
         labName: formData.labName.trim() || null,
         labAddress: formData.labAddress.trim() || null,
+        licenseNumber: formData.licenseNumber.trim() || null,
         bio: formData.bio.trim() || null,
         documentName: formData.documentFile?.name || null,
-        emailConfirmed: true,
       });
 
-      setNotice({ type: "success", text: "تم إنشاء الحساب بنجاح." });
+      let documentWarning = "";
+      if (needsDocument && formData.documentFile) {
+        try {
+          if (isFacilityRole(user.role)) await uploadFacilityDocument(user.id, formData.documentFile);
+          else await uploadProviderDocument(user.id, formData.documentFile);
+        } catch (documentError) {
+          console.error("تعذر رفع مستند التحقق:", documentError);
+          documentWarning = " تم إنشاء الحساب، لكن تعذر رفع مستند التحقق ويمكن إرفاقه لاحقًا.";
+        }
+      }
+
+      setNotice({ type: "success", text: `تم إنشاء الحساب بنجاح.${documentWarning} جارٍ فتح صفحتك الرئيسية...` });
       window.setTimeout(() => navigate(roleHome(user.role), { replace: true }), 450);
     } catch (error) {
       setNotice({
         type: "error",
-        text: error?.message === "EMAIL_EXISTS" ? "هذا البريد مسجل مسبقًا. استخدم تسجيل الدخول أو بريدًا آخر." : "حدث خطأ أثناء إنشاء الحساب.",
+        text:
+          error?.message === "PHONE_EXISTS"
+            ? "رقم الجوال مسجل مسبقًا. استخدم تسجيل الدخول."
+            : error?.message === "INVALID_EMAIL"
+              ? "أدخل بريدًا إلكترونيًا صحيحًا."
+            : error?.message === "INVALID_PHONE"
+              ? "أدخل رقم جوال صحيحًا."
+              : error?.message === "INVALID_PIN"
+                ? "رمز الدخول يجب أن يكون 6 أرقام."
+                : error?.message === "AUTH_CONFIRMATION_REQUIRED"
+                  ? "أوقف خيار Confirm email في إعدادات Supabase ثم أعد المحاولة؛ تبيان لا يحتاج تأكيد بريد."
+                  : error?.message === "RATE_LIMIT"
+                    ? "تمت محاولات كثيرة خلال وقت قصير. انتظر قليلًا ثم حاول مرة واحدة."
+                    : error?.message || "حدث خطأ أثناء إنشاء الحساب.",
       });
     } finally {
       setIsLoading(false);
@@ -337,7 +442,8 @@ function SignupPage() {
 
   const needsDocument =
     formData.role === "doctor" ||
-    formData.role === "pharmacist";
+    formData.role === "pharmacist" || isFacilityRole(formData.role);
+  const facilityLabel = formData.role === "clinic_owner" ? "العيادة" : formData.role === "lab_owner" ? "المختبر" : "الصيدلية";
 
   return (
     <div dir="rtl" className="tibyan-signup-root">
@@ -416,8 +522,9 @@ function SignupPage() {
                         key={value}
                         type="button"
                         onClick={() => selectRole(value)}
+                        aria-pressed={value === "provider" ? isProvider(formData.role) : formData.role === value}
                         className={
-                          formData.role === value
+                          (value === "provider" ? isProvider(formData.role) : formData.role === value)
                             ? `signup-role-card selected ${className}`
                             : `signup-role-card ${className}`
                         }
@@ -432,6 +539,10 @@ function SignupPage() {
                     )
                   )}
                 </div>
+                {isProvider(formData.role) && <div className="signup-provider-branch">
+                  <span className="signup-main-label">حدد نوع المنشأة الصحية</span>
+                  <div className="signup-role-grid">{providerOptions.map(({value,label,icon:Icon})=><button key={value} type="button" aria-pressed={formData.role===value} onClick={()=>selectRole(value)} className={`signup-role-card pharmacist ${formData.role===value?'selected':''}`}><span className="signup-role-icon"><Icon size={21}/></span><strong>{label}</strong></button>)}</div>
+                </div>}
               </div>
 
               <div className="signup-field-group">
@@ -450,6 +561,7 @@ function SignupPage() {
                     name="email"
                     type="email"
                     dir="ltr"
+                    inputMode="email"
                     autoComplete="email"
                     placeholder="name@example.com"
                     value={formData.email}
@@ -464,7 +576,7 @@ function SignupPage() {
                   htmlFor="password"
                   className="signup-main-label"
                 >
-                  كلمة المرور
+                  رمز الدخول (6 أرقام)
                 </label>
 
                 <div className="signup-input-wrapper">
@@ -479,8 +591,10 @@ function SignupPage() {
                         : "password"
                     }
                     dir="ltr"
+                    inputMode="numeric"
                     autoComplete="new-password"
-                    placeholder="••••••••"
+                    placeholder="••••••"
+                    maxLength={6}
                     value={formData.password}
                     onChange={handleChange}
                     required
@@ -495,8 +609,8 @@ function SignupPage() {
                     }
                     aria-label={
                       showPassword
-                        ? "إخفاء كلمة المرور"
-                        : "إظهار كلمة المرور"
+                        ? "إخفاء رمز الدخول"
+                        : "إظهار رمز الدخول"
                     }
                   >
                     {showPassword ? (
@@ -513,7 +627,7 @@ function SignupPage() {
                   htmlFor="confirmPassword"
                   className="signup-main-label"
                 >
-                  تأكيد كلمة المرور
+                  تأكيد رمز الدخول
                 </label>
 
                 <div className="signup-input-wrapper">
@@ -528,8 +642,10 @@ function SignupPage() {
                         : "password"
                     }
                     dir="ltr"
+                    inputMode="numeric"
                     autoComplete="new-password"
-                    placeholder="••••••••"
+                    placeholder="••••••"
+                    maxLength={6}
                     value={formData.confirmPassword}
                     onChange={handleChange}
                     required
@@ -545,8 +661,8 @@ function SignupPage() {
                     }
                     aria-label={
                       showConfirmPassword
-                        ? "إخفاء تأكيد كلمة المرور"
-                        : "إظهار تأكيد كلمة المرور"
+                        ? "إخفاء تأكيد رمز الدخول"
+                        : "إظهار تأكيد رمز الدخول"
                     }
                   >
                     {showConfirmPassword ? (
@@ -586,7 +702,7 @@ function SignupPage() {
                   htmlFor="phone"
                   className="signup-main-label"
                 >
-                  رقم الهاتف
+                  رقم الجوال
                 </label>
 
                 <div className="signup-input-wrapper">
@@ -598,6 +714,7 @@ function SignupPage() {
                     type="tel"
                     dir="ltr"
                     inputMode="tel"
+                    autoComplete="tel"
                     placeholder="05xxxxxxxx"
                     value={formData.phone}
                     onChange={handleChange}
@@ -761,14 +878,14 @@ function SignupPage() {
                 </>
               )}
 
-              {formData.role === "pharmacist" && (
+              {isProvider(formData.role) && formData.role !== "provider" && (
                 <>
                   <div className="signup-field-group">
                     <label
                       htmlFor="labName"
                       className="signup-main-label"
                     >
-                      اسم الصيدلية
+                      اسم {facilityLabel}
                     </label>
 
                     <div className="signup-input-wrapper">
@@ -778,7 +895,8 @@ function SignupPage() {
                         id="labName"
                         name="labName"
                         type="text"
-                        placeholder="اسم الصيدلية"
+                        placeholder={`اسم ${facilityLabel}`}
+                        maxLength={160}
                         value={formData.labName}
                         onChange={handleChange}
                         required
@@ -791,7 +909,7 @@ function SignupPage() {
                       htmlFor="labAddress"
                       className="signup-main-label"
                     >
-                      عنوان الصيدلية
+                      عنوان {facilityLabel}
                     </label>
 
                     <div className="signup-input-wrapper">
@@ -801,7 +919,8 @@ function SignupPage() {
                         id="labAddress"
                         name="labAddress"
                         type="text"
-                        placeholder="عنوان الصيدلية"
+                        placeholder={`عنوان ${facilityLabel}`}
+                        maxLength={300}
                         value={formData.labAddress}
                         onChange={handleChange}
                         required
@@ -811,6 +930,7 @@ function SignupPage() {
                 </>
               )}
 
+              {isFacilityRole(formData.role) && <div className="signup-field-group"><label htmlFor="licenseNumber" className="signup-main-label">رقم الترخيص المهني</label><div className="signup-input-wrapper"><FileText className="signup-input-icon"/><input required id="licenseNumber" name="licenseNumber" value={formData.licenseNumber} maxLength={100} onChange={handleChange} placeholder="رقم ترخيص المنشأة"/></div><small className="signup-file-hint">لن تظهر المنشأة للمرضى قبل مراجعة الإدارة واعتمادها.</small></div>}
               {needsDocument && (
                 <div className="signup-field-group">
                   <label
@@ -847,7 +967,7 @@ function SignupPage() {
 
               <button
                 type="submit"
-                disabled={isLoading}
+                disabled={isLoading || formData.role === "provider"}
                 className="signup-submit-button"
               >
                 {isLoading ? (
@@ -1169,6 +1289,14 @@ function SignupPage() {
           font-weight: 800;
         }
 
+        .signup-provider-branch {display:grid;gap:8px;padding:12px 9px;margin-top:8px;border:1px solid rgba(8,118,217,.12);border-radius:15px;background:linear-gradient(145deg,#f4fcff,#f1fbfa);animation:signupProviderIn .28s ease both;}
+        .signup-provider-branch .signup-role-card strong {font-size:12px;line-height:1.4;}
+        .signup-role-card.pharmacist strong {overflow-wrap:anywhere;line-height:1.5;}
+        .signup-provider-branch .signup-role-card {cursor:pointer;}
+        .signup-provider-branch .signup-role-card:focus-visible {outline:3px solid #72cddc;outline-offset:2px;}
+        @media(max-width:420px){.signup-provider-branch .signup-role-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}.signup-provider-branch .signup-role-card{display:flex;min-height:76px;align-items:center;justify-content:center;padding:6px 3px;text-align:center}.signup-provider-branch .signup-role-icon{width:30px;height:30px}}
+        @keyframes signupProviderIn {from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}
+        @media(prefers-reduced-motion:reduce){.signup-provider-branch{animation:none}}
         .signup-role-grid {
           display: grid;
           grid-template-columns: repeat(3, minmax(0, 1fr));

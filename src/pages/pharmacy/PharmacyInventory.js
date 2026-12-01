@@ -57,7 +57,7 @@ function exportInventory(items) {
 }
 
 export default function PharmacyInventory() {
-  const { data, updateSection, updateInventoryItem } = usePharmacyStore();
+  const { data, saving, updateSection, updateInventoryItem } = usePharmacyStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -114,13 +114,14 @@ export default function PharmacyInventory() {
     setModalOpen(true);
   }
 
-  function saveMedicine(event) {
+  async function saveMedicine(event) {
     event.preventDefault();
+    if (saving) return;
     if (!form.name.trim() || !form.salePrice || !form.expiry) return;
     const prepared = {
       ...form,
       name: form.name.trim(),
-      scientificName: form.scientificName.trim() || 'غير محدد',
+      scientificName: form.scientificName.trim(),
       quantity: Number(form.quantity || 0),
       minQuantity: Number(form.minQuantity || 0),
       purchasePrice: Number(form.purchasePrice || 0),
@@ -128,12 +129,10 @@ export default function PharmacyInventory() {
       status: deriveStatus(form),
     };
 
-    if (editingId) {
-      updateInventoryItem(editingId, { ...prepared, id: editingId });
-    } else {
-      updateSection('inventory', (items) => [{ ...prepared, id: `MED-${Date.now()}` }, ...items]);
-    }
-    setModalOpen(false);
+    const saved = editingId
+      ? await updateInventoryItem(editingId, { ...prepared, id: editingId })
+      : await updateSection('inventory', items => [{...prepared,id:crypto.randomUUID()},...items]);
+    if(saved)setModalOpen(false);
   }
 
   function adjustQuantity(item, amount) {

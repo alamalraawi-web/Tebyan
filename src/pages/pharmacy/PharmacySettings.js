@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import {
   Bell,
   Building2,
@@ -18,7 +18,7 @@ import {
   UserRound,
   Wallet,
 } from 'lucide-react';
-import { updateCurrentUser } from '../../auth/authStore.js';
+import { changePin, logout, updateCurrentUser } from '../../auth/authStore.js';
 import { usePharmacyStore } from '../../pharmacy/pharmacyStore.js';
 
 const tabs = [
@@ -39,6 +39,7 @@ function Toggle({ checked, onChange, label }) {
 }
 
 export default function PharmacySettings() {
+  const navigate = useNavigate();
   const { user } = useOutletContext();
   const { data, updateSection } = usePharmacyStore();
   const [activeTab, setActiveTab] = useState('profile');
@@ -47,57 +48,58 @@ export default function PharmacySettings() {
   const [security, setSecurity] = useState({ current: '', next: '', confirm: '' });
   const [securityNotice, setSecurityNotice] = useState(null);
 
-  useEffect(() => setDraft(data.settings), [data.settings]);
+  const dirtyRef=useRef(false),saveRef=useRef(false);
+  const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
+  useEffect(() => {if(!dirtyRef.current)setDraft(data.settings);}, [data.settings]);
 
   function updateField(key, value) {
+    dirtyRef.current=true;
     setDraft((current) => ({ ...current, [key]: value }));
     setSaved(false);
   }
 
-  function saveSettings(event) {
-    event?.preventDefault?.();
-    updateSection('settings', draft);
-    updateSection('profile', (profile) => ({
-      ...profile,
-      pharmacyName: draft.pharmacyName,
-      pharmacyAddress: draft.pharmacyAddress,
-      phone: draft.pharmacyPhone,
-    }));
-    try {
-      updateCurrentUser({
-        labName: draft.pharmacyName,
-        labAddress: draft.pharmacyAddress,
-        phone: draft.pharmacyPhone,
-      });
-    } catch {
-      // تبقى إعدادات لوحة الصيدلية محفوظة محليًا حتى لو انتهت الجلسة.
-    }
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 2200);
+  async function saveSettings(event) {
+    event?.preventDefault?.();if(saveRef.current)return;saveRef.current=true;setSaving(true);setSaved(false);setSaveError('');
+    try{
+      const ok=await updateSection('settings',draft);
+      if(!ok)throw new Error('تعذر حفظ إعدادات الصيدلية.');
+      await updateCurrentUser({labName:draft.pharmacyName,labAddress:draft.pharmacyAddress});
+      dirtyRef.current=false;setSaved(true);
+    }catch(error){setSaveError(error?.message||'تعذر الحفظ.');}
+    finally{saveRef.current=false;setSaving(false);}
   }
 
-  function updatePassword(event) {
+  async function updatePassword(event) {
     event.preventDefault();
     setSecurityNotice(null);
-    if (security.current !== user.password) {
-      setSecurityNotice({ type: 'error', text: 'كلمة المرور الحالية غير صحيحة.' });
-      return;
-    }
-    if (security.next.length < 6) {
-      setSecurityNotice({ type: 'error', text: 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.' });
+
+    if (!/^\d{6}$/.test(security.current) || !/^\d{6}$/.test(security.next)) {
+      setSecurityNotice({ type: 'error', text: 'رمز الدخول يجب أن يكون 6 أرقام.' });
       return;
     }
     if (security.next !== security.confirm) {
-      setSecurityNotice({ type: 'error', text: 'تأكيد كلمة المرور غير مطابق.' });
+      setSecurityNotice({ type: 'error', text: 'تأكيد رمز الدخول غير مطابق.' });
       return;
     }
-    updateCurrentUser({ password: security.next });
-    setSecurity({ current: '', next: '', confirm: '' });
-    setSecurityNotice({ type: 'success', text: 'تم تحديث كلمة المرور بنجاح.' });
+
+    try {
+      await changePin(security.current, security.next);
+      setSecurity({ current: '', next: '', confirm: '' });
+      setSecurityNotice({ type: 'success', text: 'تم تحديث رمز الدخول. سجّل الدخول بالرمز الجديد.' });
+      await logout();
+      window.setTimeout(() => navigate('/login', { replace: true }), 350);
+    } catch (error) {
+      setSecurityNotice({
+        type: 'error',
+        text: error?.message === 'INVALID_CURRENT_PIN'
+          ? 'رمز الدخول الحالي غير صحيح.'
+          : error?.message || 'تعذر تحديث رمز الدخول حاليًا.',
+      });
+    }
   }
 
   return (
-    <div className="pharmacy-settings-page">
+    <div className="pharmacy-settings-page">{saveError&&<p className="tf-error" role="alert">{saveError}</p>}{saving&&<p role="status">جارٍ الحفظ…</p>}
       <section className="pharmacy-page-heading pharmacy-settings-heading">
         <div>
           <span className="pharmacy-heading-icon"><Store /></span>
@@ -127,7 +129,7 @@ export default function PharmacySettings() {
                 <label><span>رقم الهاتف</span><div className="pharmacy-input-with-icon"><UserRound /><input value={draft.pharmacyPhone} onChange={(event) => updateField('pharmacyPhone', event.target.value)} /></div></label>
                 <label className="wide"><span>عنوان الصيدلية</span><div className="pharmacy-input-with-icon"><MapPin /><input value={draft.pharmacyAddress} onChange={(event) => updateField('pharmacyAddress', event.target.value)} /></div></label>
                 <label><span>رقم الترخيص</span><div className="pharmacy-input-with-icon"><ShieldCheck /><input value={draft.licenseNumber} onChange={(event) => updateField('licenseNumber', event.target.value)} /></div></label>
-                <label><span>البريد الإلكتروني</span><div className="pharmacy-input-with-icon"><Building2 /><input value={user.email || ''} readOnly /></div></label>
+                <label><span>رقم الدخول</span><div className="pharmacy-input-with-icon"><Building2 /><input value={user.phone || ''} readOnly /></div></label>
               </div>
               <footer><button type="submit" className="pharmacy-btn pharmacy-btn-primary"><Save /> حفظ البيانات</button></footer>
             </form>
@@ -184,17 +186,17 @@ export default function PharmacySettings() {
 
           {activeTab === 'security' && (
             <section className="pharmacy-settings-section">
-              <header><span><ShieldCheck /></span><div><h2>الحساب والأمان</h2><p>راجع بيانات الصيدلي وحدّث كلمة المرور.</p></div></header>
+              <header><span><ShieldCheck /></span><div><h2>الحساب والأمان</h2><p>راجع بيانات الصيدلي وحدّث رمز الدخول.</p></div></header>
               <div className="pharmacy-account-card"><span>{(user.fullName || 'ص').charAt(0)}</span><div><strong>{user.fullName}</strong><small>{user.email}</small><p>حساب صيدلي موثّق داخل تبيان</p></div><b><ShieldCheck /> موثّق</b></div>
               <form className="pharmacy-password-form" onSubmit={updatePassword}>
-                <h3><KeyRound /> تغيير كلمة المرور</h3>
+                <h3><KeyRound /> تغيير رمز الدخول</h3>
                 {securityNotice && <div className={`pharmacy-settings-notice ${securityNotice.type}`}>{securityNotice.type === 'success' ? <CheckCircle2 /> : <LockKeyhole />}{securityNotice.text}</div>}
                 <div className="pharmacy-form-grid">
-                  <label className="wide"><span>كلمة المرور الحالية</span><input type="password" required value={security.current} onChange={(event) => setSecurity({ ...security, current: event.target.value })} /></label>
-                  <label><span>كلمة المرور الجديدة</span><input type="password" required value={security.next} onChange={(event) => setSecurity({ ...security, next: event.target.value })} /></label>
-                  <label><span>تأكيد كلمة المرور</span><input type="password" required value={security.confirm} onChange={(event) => setSecurity({ ...security, confirm: event.target.value })} /></label>
+                  <label className="wide"><span>رمز الدخول الحالي</span><input type="password" required value={security.current} onChange={(event) => setSecurity({ ...security, current: event.target.value })} /></label>
+                  <label><span>رمز الدخول الجديد</span><input type="password" required value={security.next} onChange={(event) => setSecurity({ ...security, next: event.target.value })} /></label>
+                  <label><span>تأكيد رمز الدخول</span><input type="password" required value={security.confirm} onChange={(event) => setSecurity({ ...security, confirm: event.target.value })} /></label>
                 </div>
-                <button type="submit" className="pharmacy-btn pharmacy-btn-primary"><KeyRound /> تحديث كلمة المرور</button>
+                <button type="submit" className="pharmacy-btn pharmacy-btn-primary"><KeyRound /> تحديث رمز الدخول</button>
               </form>
             </section>
           )}

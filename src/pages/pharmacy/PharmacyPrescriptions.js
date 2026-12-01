@@ -62,7 +62,7 @@ export default function PharmacyPrescriptions() {
     [key]: prescriptions.filter((item) => item.status === key).length,
   }), {});
 
-  function updatePrescription(prescription, status, actionLabel) {
+  function updatePrescription(prescription, status) {
     updateOrder(prescription.order.id, (order) => ({
       ...order,
       prescription: {
@@ -70,15 +70,6 @@ export default function PharmacyPrescriptions() {
         status,
         note: note.trim() || order.prescription.note,
       },
-      timeline: [
-        ...order.timeline,
-        {
-          id: `TL-RX-${Date.now()}`,
-          status: order.status,
-          label: actionLabel,
-          at: new Date().toISOString(),
-        },
-      ],
     }));
     setNote('');
   }
@@ -189,9 +180,9 @@ export default function PharmacyPrescriptions() {
               </div>
 
               <footer className="pharmacy-rx-actions-bar">
-                <button type="button" className="pharmacy-btn pharmacy-btn-success" onClick={() => updatePrescription(selected, 'approved', 'تم اعتماد الوصفة الطبية')}><CheckCircle2 /> اعتماد الوصفة</button>
-                <button type="button" className="pharmacy-btn pharmacy-btn-soft" onClick={() => updatePrescription(selected, 'clarification', 'تم طلب صورة أو توضيح إضافي للوصفة')}><MessageSquareText /> طلب توضيح</button>
-                <button type="button" className="pharmacy-btn pharmacy-btn-danger" onClick={() => updatePrescription(selected, 'rejected', 'تم رفض الوصفة الطبية')}><Ban /> رفض الوصفة</button>
+                <button type="button" className="pharmacy-btn pharmacy-btn-success" onClick={() => updatePrescription(selected, 'approved')}><CheckCircle2 /> اعتماد الوصفة</button>
+                <button type="button" className="pharmacy-btn pharmacy-btn-soft" onClick={() => updatePrescription(selected, 'clarification')}><MessageSquareText /> طلب توضيح</button>
+                <button type="button" className="pharmacy-btn pharmacy-btn-danger" onClick={() => updatePrescription(selected, 'rejected')}><Ban /> رفض الوصفة</button>
                 <Link className="pharmacy-btn pharmacy-btn-ghost-dark" to={`/pharmacy/orders/${selected.order.id}`}>فتح الطلب <ChevronLeft /></Link>
               </footer>
             </>

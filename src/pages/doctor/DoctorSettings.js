@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   Bell, CalendarClock, ChevronLeft, LockKeyhole, MessageCircleMore,
@@ -30,20 +30,23 @@ export default function DoctorSettings() {
   const [saved, setSaved] = useState(false);
   const [prefs, setPrefs] = useState(() => ({ ...defaults, ...(loadDoctorData('settings') || {}) }));
 
-  useEffect(() => {
-    saveDoctorData('settings', prefs);
-  }, [prefs]);
-  const set = (key, value) => setPrefs((current) => ({ ...current, [key]: value }));
-
-  function submitProfile(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    updateCurrentUser({
-      fullName: form.get('fullName'), specialty: form.get('specialty'), phone: form.get('phone'),
-      bio: form.get('bio'), availability: form.get('availability'), licenseNumber: form.get('licenseNumber'),
-      yearsExperience: form.get('yearsExperience'), clinicName: form.get('clinicName'), city: form.get('city'),
-    });
-    setSaved(true); setTimeout(() => setSaved(false), 1800);
+  const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
+  const busyRef=useRef(false);
+  const set = async (key,value) => {
+    if(busyRef.current)return; busyRef.current=true;setSaving(true);setSaveError('');
+    const next={...prefs,[key]:value};
+    try{if(await saveDoctorData('settings',next)){setPrefs(next);setSaved(true);}else setSaveError('تعذر حفظ الإعداد. لم يعتمد التغيير.');}
+    finally{busyRef.current=false;setSaving(false);}
+  };
+  async function submitProfile(event) {
+    event.preventDefault();if(busyRef.current)return;busyRef.current=true;setSaving(true);setSaved(false);setSaveError('');
+    const form=new FormData(event.currentTarget);
+    try{await updateCurrentUser({
+      fullName:form.get('fullName'),specialty:form.get('specialty'),phone:form.get('phone'),
+      bio:form.get('bio'),availability:form.get('availability'),licenseNumber:form.get('licenseNumber'),
+      yearsExperience:form.get('yearsExperience'),clinicName:form.get('clinicName'),city:form.get('city'),
+    });setSaved(true);}catch(error){setSaveError(error?.message||'تعذر حفظ الملف المهني.');}
+    finally{busyRef.current=false;setSaving(false);}
   }
 
   const tabs = [
@@ -52,7 +55,7 @@ export default function DoctorSettings() {
     ['privacy', 'الخصوصية والأمان', ShieldCheck], ['appearance', 'المظهر والتطبيق', Palette],
   ];
 
-  return <>
+  return <>{saveError&&<p role="alert" className="tf-error">{saveError}</p>}{saving&&<p role="status">جارٍ الحفظ…</p>}
     <div className="page-head settings-page-title"><div><h1>الإعدادات</h1><p>خصّص مساحة عملك الطبية بالطريقة المناسبة لك.</p></div></div>
     <div className="settings-layout">
       <aside className="settings-tabs">{tabs.map(([id, label, Icon]) => <button key={id} className={active === id ? 'active' : ''} onClick={() => setActive(id)}><Icon /><span>{label}</span><ChevronLeft /></button>)}</aside>
@@ -71,7 +74,7 @@ export default function DoctorSettings() {
             <div className="field"><label>حالة استقبال الاستشارات</label><select className="select" name="availability" defaultValue={user.availability || 'available'}><option value="available">متاح</option><option value="busy">مشغول</option><option value="offline">غير متاح</option></select></div>
             <div className="field full"><label>نبذة مهنية</label><textarea name="bio" defaultValue={user.bio || ''} placeholder="اكتب نبذة قصيرة عن خبرتك..." /></div>
           </div>
-          <button className="btn btn-primary settings-save"><Save /> حفظ الملف المهني</button>
+          <button disabled={saving} className="btn btn-primary settings-save"><Save /> حفظ الملف المهني</button>
         </form>}
 
         {active === 'consultations' && <div className="settings-section"><div className="settings-section-head"><span><CalendarClock /></span><div><h2>الاستشارات والمواعيد</h2><p>تحكم بطريقة استقبال وتنظيم الحالات.</p></div></div>

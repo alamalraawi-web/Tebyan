@@ -1,8 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import TibyanHeader, { TibyanLogo } from "./TibyanHeader";
+import { getCurrentUser, logout as logoutAuth, updateCurrentUser } from "../auth/authStore.js";
+import { supabase } from "../lib/supabaseClient.js";
 
 const SETTINGS_STORAGE_KEY = "tibyan-app-settings-v1";
+const PROFILE_STORAGE_KEY = "tebyan-profile";
+
+const DEFAULT_PROFILE = {
+  fullName: "",
+  phone: "",
+  email: "",
+  city: "",
+  birthDate: "",
+  gender: "",
+  avatar: "",
+  cover: "",
+};
 
 const DEFAULT_SETTINGS = {
   language: "ar",
@@ -34,6 +48,29 @@ const TEXT = {
   ar: {
     settings: "إعدادات تبيان",
     settingsSubtitle: "تجربة شخصية، آمنة ومريحة",
+    profile: "الملف الشخصي",
+    profileSub: "الاسم والصورة وبيانات الحساب",
+    profileCover: "خلفية الحساب",
+    profileAvatar: "الصورة الشخصية",
+    changeCover: "تغيير الخلفية",
+    changeAvatar: "تغيير الصورة",
+    removeCover: "إزالة الخلفية",
+    removeAvatar: "إزالة الصورة",
+    fullName: "الاسم الكامل",
+    phone: "رقم الهاتف",
+    email: "البريد الإلكتروني",
+    city: "المدينة",
+    birthDate: "تاريخ الميلاد",
+    gender: "الجنس",
+    genderSelect: "اختر الجنس",
+    male: "ذكر",
+    female: "أنثى",
+    profileNamePlaceholder: "اكتب الاسم الكامل",
+    phonePlaceholder: "مثال: 777000000",
+    emailPlaceholder: "name@example.com",
+    cityPlaceholder: "المدينة",
+    profileHint: "تُحفظ تغييرات الملف الشخصي تلقائيًا في حسابك على تبيان.",
+    imageError: "تعذر قراءة الصورة. جرّب صورة أخرى.",
     language: "اللغة",
     languageSub: "اختر لغة واجهة تبيان",
     appearance: "المظهر",
@@ -61,7 +98,7 @@ const TEXT = {
     pharmacyNotifications: "تنبيهات الصيدلية والطلبات",
     lockOnBackground: "حماية التطبيق عند تركه",
     hideSensitivePreview: "إخفاء المعاينات الحساسة",
-    privacyHint: "تفضيلات الخصوصية محفوظة محليًا وتتاح لبقية مكونات تبيان.",
+    privacyHint: "تُحفظ تفضيلات الخصوصية في حسابك وتُطبّق على بقية مكونات تبيان.",
     largeText: "تكبير النصوص",
     highContrast: "تباين أوضح",
     reducedMotion: "تقليل الحركة والمؤثرات",
@@ -80,6 +117,29 @@ const TEXT = {
   },
   en: {
     settings: "Tibyan Settings", settingsSubtitle: "Personal, secure and comfortable",
+    profile: "Profile",
+    profileSub: "Name, photo and account details",
+    profileCover: "Account cover",
+    profileAvatar: "Profile photo",
+    changeCover: "Change cover",
+    changeAvatar: "Change photo",
+    removeCover: "Remove cover",
+    removeAvatar: "Remove photo",
+    fullName: "Full name",
+    phone: "Phone number",
+    email: "Email",
+    city: "City",
+    birthDate: "Date of birth",
+    gender: "Gender",
+    genderSelect: "Select gender",
+    male: "Male",
+    female: "Female",
+    profileNamePlaceholder: "Enter full name",
+    phonePlaceholder: "Example: 777000000",
+    emailPlaceholder: "name@example.com",
+    cityPlaceholder: "City",
+    profileHint: "Profile changes are saved automatically on this device.",
+    imageError: "Could not read the image. Try another image.",
     language: "Language", languageSub: "Choose Tibyan interface language",
     appearance: "Appearance", appearanceSub: "Light and dark mode",
     notifications: "Notifications", notificationsSub: "Control important alerts",
@@ -102,6 +162,29 @@ const TEXT = {
   },
   fr: {
     settings: "Paramètres Tibyan", settingsSubtitle: "Personnel, sûr et confortable",
+    profile: "Profil",
+    profileSub: "Nom, photo et informations du compte",
+    profileCover: "Couverture du compte",
+    profileAvatar: "Photo de profil",
+    changeCover: "Changer la couverture",
+    changeAvatar: "Changer la photo",
+    removeCover: "Supprimer la couverture",
+    removeAvatar: "Supprimer la photo",
+    fullName: "Nom complet",
+    phone: "Téléphone",
+    email: "E-mail",
+    city: "Ville",
+    birthDate: "Date de naissance",
+    gender: "Genre",
+    genderSelect: "Choisir le genre",
+    male: "Homme",
+    female: "Femme",
+    profileNamePlaceholder: "Saisissez le nom complet",
+    phonePlaceholder: "Exemple : 777000000",
+    emailPlaceholder: "name@example.com",
+    cityPlaceholder: "Ville",
+    profileHint: "Les modifications du profil sont enregistrées automatiquement sur cet appareil.",
+    imageError: "Impossible de lire l’image. Essayez-en une autre.",
     language: "Langue", languageSub: "Choisissez la langue de l’interface Tibyan",
     appearance: "Apparence", appearanceSub: "Mode clair et sombre",
     notifications: "Notifications", notificationsSub: "Gérez les alertes importantes",
@@ -124,6 +207,29 @@ const TEXT = {
   },
   es: {
     settings: "Ajustes de Tibyan", settingsSubtitle: "Personal, seguro y cómodo",
+    profile: "Perfil",
+    profileSub: "Nombre, foto y datos de la cuenta",
+    profileCover: "Portada de la cuenta",
+    profileAvatar: "Foto de perfil",
+    changeCover: "Cambiar portada",
+    changeAvatar: "Cambiar foto",
+    removeCover: "Eliminar portada",
+    removeAvatar: "Eliminar foto",
+    fullName: "Nombre completo",
+    phone: "Teléfono",
+    email: "Correo electrónico",
+    city: "Ciudad",
+    birthDate: "Fecha de nacimiento",
+    gender: "Género",
+    genderSelect: "Seleccionar género",
+    male: "Masculino",
+    female: "Femenino",
+    profileNamePlaceholder: "Escribe el nombre completo",
+    phonePlaceholder: "Ejemplo: 777000000",
+    emailPlaceholder: "name@example.com",
+    cityPlaceholder: "Ciudad",
+    profileHint: "Los cambios del perfil se guardan automáticamente en este dispositivo.",
+    imageError: "No se pudo leer la imagen. Prueba con otra.",
     language: "Idioma", languageSub: "Elige el idioma de la interfaz",
     appearance: "Apariencia", appearanceSub: "Modo claro y oscuro",
     notifications: "Notificaciones", notificationsSub: "Controla las alertas importantes",
@@ -146,6 +252,29 @@ const TEXT = {
   },
   de: {
     settings: "Tibyan Einstellungen", settingsSubtitle: "Persönlich, sicher und komfortabel",
+    profile: "Profil",
+    profileSub: "Name, Foto und Kontodaten",
+    profileCover: "Kontohintergrund",
+    profileAvatar: "Profilbild",
+    changeCover: "Hintergrund ändern",
+    changeAvatar: "Foto ändern",
+    removeCover: "Hintergrund entfernen",
+    removeAvatar: "Foto entfernen",
+    fullName: "Vollständiger Name",
+    phone: "Telefonnummer",
+    email: "E-Mail",
+    city: "Stadt",
+    birthDate: "Geburtsdatum",
+    gender: "Geschlecht",
+    genderSelect: "Geschlecht auswählen",
+    male: "Männlich",
+    female: "Weiblich",
+    profileNamePlaceholder: "Vollständigen Namen eingeben",
+    phonePlaceholder: "Beispiel: 777000000",
+    emailPlaceholder: "name@example.com",
+    cityPlaceholder: "Stadt",
+    profileHint: "Profiländerungen werden automatisch auf diesem Gerät gespeichert.",
+    imageError: "Bild konnte nicht gelesen werden. Bitte ein anderes Bild wählen.",
     language: "Sprache", languageSub: "Sprache der Tibyan-Oberfläche wählen",
     appearance: "Darstellung", appearanceSub: "Heller und dunkler Modus",
     notifications: "Benachrichtigungen", notificationsSub: "Wichtige Hinweise steuern",
@@ -168,6 +297,29 @@ const TEXT = {
   },
   tr: {
     settings: "Tibyan Ayarları", settingsSubtitle: "Kişisel, güvenli ve rahat",
+    profile: "Profil",
+    profileSub: "Ad, fotoğraf ve hesap bilgileri",
+    profileCover: "Hesap arka planı",
+    profileAvatar: "Profil fotoğrafı",
+    changeCover: "Arka planı değiştir",
+    changeAvatar: "Fotoğrafı değiştir",
+    removeCover: "Arka planı kaldır",
+    removeAvatar: "Fotoğrafı kaldır",
+    fullName: "Ad soyad",
+    phone: "Telefon numarası",
+    email: "E-posta",
+    city: "Şehir",
+    birthDate: "Doğum tarihi",
+    gender: "Cinsiyet",
+    genderSelect: "Cinsiyet seçin",
+    male: "Erkek",
+    female: "Kadın",
+    profileNamePlaceholder: "Ad soyad yazın",
+    phonePlaceholder: "Örnek: 777000000",
+    emailPlaceholder: "name@example.com",
+    cityPlaceholder: "Şehir",
+    profileHint: "Profil değişiklikleri bu cihazda otomatik olarak kaydedilir.",
+    imageError: "Görsel okunamadı. Başka bir görsel deneyin.",
     language: "Dil", languageSub: "Tibyan arayüz dilini seçin",
     appearance: "Görünüm", appearanceSub: "Açık ve koyu mod",
     notifications: "Bildirimler", notificationsSub: "Önemli uyarıları yönetin",
@@ -190,6 +342,29 @@ const TEXT = {
   },
   zh: {
     settings: "Tibyan 设置", settingsSubtitle: "个性、安全、舒适",
+    profile: "个人资料",
+    profileSub: "姓名、头像和账户信息",
+    profileCover: "账户背景",
+    profileAvatar: "个人头像",
+    changeCover: "更换背景",
+    changeAvatar: "更换头像",
+    removeCover: "移除背景",
+    removeAvatar: "移除头像",
+    fullName: "姓名",
+    phone: "手机号码",
+    email: "电子邮箱",
+    city: "城市",
+    birthDate: "出生日期",
+    gender: "性别",
+    genderSelect: "选择性别",
+    male: "男",
+    female: "女",
+    profileNamePlaceholder: "输入姓名",
+    phonePlaceholder: "示例：777000000",
+    emailPlaceholder: "name@example.com",
+    cityPlaceholder: "城市",
+    profileHint: "个人资料更改会自动保存在此设备上。",
+    imageError: "无法读取图片，请尝试其他图片。",
     language: "语言", languageSub: "选择 Tibyan 界面语言",
     appearance: "外观", appearanceSub: "浅色与深色模式",
     notifications: "通知", notificationsSub: "管理重要提醒",
@@ -215,12 +390,109 @@ const TEXT = {
 function loadSettings() {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
   try {
-    const stored = JSON.parse(window.localStorage.getItem(SETTINGS_STORAGE_KEY) || "{}");
+    const stored = JSON.parse(window.localStorage.getItem(`${SETTINGS_STORAGE_KEY}:${getCurrentUser()?.id || "signed-out"}`) || "{}");
     return { ...DEFAULT_SETTINGS, ...stored };
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
+
+function loadProfile() {
+  if (typeof window === "undefined") return DEFAULT_PROFILE;
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(PROFILE_STORAGE_KEY) || "{}");
+    return {
+      ...DEFAULT_PROFILE,
+      ...stored,
+      fullName: stored.fullName || stored.name || "",
+    };
+  } catch {
+    return DEFAULT_PROFILE;
+  }
+}
+
+function settingsFromRow(row = {}) {
+  return {
+    ...DEFAULT_SETTINGS,
+    language: row.language ?? DEFAULT_SETTINGS.language,
+    theme: row.theme ?? DEFAULT_SETTINGS.theme,
+    notificationsEnabled: row.notifications_enabled ?? DEFAULT_SETTINGS.notificationsEnabled,
+    appointmentReminders: row.appointment_reminders ?? DEFAULT_SETTINGS.appointmentReminders,
+    reportNotifications: row.report_notifications ?? DEFAULT_SETTINGS.reportNotifications,
+    pharmacyNotifications: row.pharmacy_notifications ?? DEFAULT_SETTINGS.pharmacyNotifications,
+    lockOnBackground: row.lock_on_background ?? DEFAULT_SETTINGS.lockOnBackground,
+    hideSensitivePreview: row.hide_sensitive_preview ?? DEFAULT_SETTINGS.hideSensitivePreview,
+    largeText: row.large_text ?? DEFAULT_SETTINGS.largeText,
+    highContrast: row.high_contrast ?? DEFAULT_SETTINGS.highContrast,
+    reducedMotion: row.reduced_motion ?? DEFAULT_SETTINGS.reducedMotion,
+    dataSaver: row.data_saver ?? DEFAULT_SETTINGS.dataSaver,
+    autoSync: row.auto_sync ?? DEFAULT_SETTINGS.autoSync,
+  };
+}
+
+function settingsToRow(userId, value) {
+  return {
+    user_id: userId,
+    language: value.language,
+    theme: value.theme,
+    notifications_enabled: Boolean(value.notificationsEnabled),
+    appointment_reminders: Boolean(value.appointmentReminders),
+    report_notifications: Boolean(value.reportNotifications),
+    pharmacy_notifications: Boolean(value.pharmacyNotifications),
+    lock_on_background: Boolean(value.lockOnBackground),
+    hide_sensitive_preview: Boolean(value.hideSensitivePreview),
+    large_text: Boolean(value.largeText),
+    high_contrast: Boolean(value.highContrast),
+    reduced_motion: Boolean(value.reducedMotion),
+    data_saver: Boolean(value.dataSaver),
+    auto_sync: Boolean(value.autoSync),
+  };
+}
+
+async function signedAvatarUrl(path) {
+  if (!path) return "";
+  const { data, error } = await supabase.storage.from("avatars").createSignedUrl(path, 60 * 60);
+  if (error) return "";
+  return data?.signedUrl || "";
+}
+
+function dataUrlToBlob(dataUrl) {
+  const [head, body] = String(dataUrl || "").split(",");
+  const mime = /data:([^;]+)/.exec(head || "")?.[1] || "image/jpeg";
+  const binary = atob(body || "");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+function resizeProfileImage(file, maxWidth, maxHeight, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type?.startsWith("image/")) return reject(new Error("invalid-image"));
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = reject;
+      image.onload = () => {
+        const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
+        const width = Math.max(1, Math.round(image.width * scale));
+        const height = Math.max(1, Math.round(image.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      image.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+
+function UserIcon(props) { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}><circle cx="12" cy="7" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></svg>; }
+function CameraIcon(props) { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}><path d="M4 8h3l1.5-2h7L17 8h3v10H4V8Z"/><circle cx="12" cy="13" r="3.5"/></svg>; }
 
 function SettingsIcon(props) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.56V21h-4v-.08A1.7 1.7 0 0 0 9 19.36a1.7 1.7 0 0 0-1.87.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.64 15 1.7 1.7 0 0 0 3.08 14H3v-4h.08A1.7 1.7 0 0 0 4.64 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.64 1.7 1.7 0 0 0 10 3.08V3h4v.08A1.7 1.7 0 0 0 15 4.64a1.7 1.7 0 0 0 1.87-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.36 9 1.7 1.7 0 0 0 20.92 10H21v4h-.08A1.7 1.7 0 0 0 19.4 15Z"/></svg>;
@@ -269,67 +541,232 @@ function IconTile({ tone, children }) {
 export default function TibyanSettings({ showHeader = true, homePath = "/home" }) {
   const navigate = useNavigate();
   const [activePanel, setActivePanel] = useState(null);
+  const [profileMessage, setProfileMessage] = useState("");
   const [settings, setSettings] = useState(loadSettings);
+  const [profile, setProfile] = useState(loadProfile);
+  const [loadingAccount, setLoadingAccount] = useState(true);
+
+  const publishSettings = (nextSettings, persist = true) => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(`${SETTINGS_STORAGE_KEY}:${getCurrentUser()?.id || "signed-out"}`, JSON.stringify(nextSettings));
+      window.__TIBYAN_SETTINGS__ = nextSettings;
+      window.dispatchEvent(new CustomEvent("tibyan:settings-changed", { detail: nextSettings }));
+    }
+
+    if (persist) {
+      const user = getCurrentUser();
+      if (user?.id) {
+        void supabase
+          .from("app_settings")
+          .upsert(settingsToRow(user.id, nextSettings), { onConflict: "user_id" })
+          .then(({ error }) => {
+            if (error) setProfileMessage("تعذر حفظ الإعدادات: " + error.message);
+          });
+      }
+    }
+  };
+
+  const publishProfile = async (nextProfile, persist = true) => {
+    const storedProfile = { ...nextProfile, name: nextProfile.fullName };
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(storedProfile));
+      window.__TIBYAN_PROFILE__ = storedProfile;
+      window.dispatchEvent(new CustomEvent("tibyan:profile-changed", { detail: storedProfile }));
+    }
+
+    if (persist) {
+      try {
+        await updateCurrentUser({
+          fullName: nextProfile.fullName,
+          phone: nextProfile.phone,
+          city: nextProfile.city,
+          birthDate: nextProfile.birthDate,
+          gender: nextProfile.gender,
+        });
+      } catch (error) {
+        setProfileMessage("تعذر حفظ الملف الشخصي: " + (error?.message || "تحقق من الاتصال"));
+      }
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadAccount() {
+      const user = getCurrentUser();
+      if (!user?.id) {
+        if (!cancelled) setLoadingAccount(false);
+        return;
+      }
+
+      try {
+        const [{ data: settingsRow, error: settingsError }, { data: profileRow, error: profileError }] = await Promise.all([
+          supabase.from("app_settings").select("*").eq("user_id", user.id).maybeSingle(),
+          supabase.from("profiles").select("id,full_name,phone,birth_date,gender,city,avatar_path,cover_path,metadata").eq("id", user.id).single(),
+        ]);
+        if (settingsError) throw settingsError;
+        if (profileError) throw profileError;
+
+        const nextSettings = settingsFromRow(settingsRow || {});
+        const [avatar, cover] = await Promise.all([
+          signedAvatarUrl(profileRow?.avatar_path),
+          signedAvatarUrl(profileRow?.cover_path),
+        ]);
+        const nextProfile = {
+          ...DEFAULT_PROFILE,
+          fullName: profileRow?.full_name || user.fullName || "",
+          phone: profileRow?.phone || user.phone || "",
+          email: profileRow?.metadata?.contact_email || user.email || "",
+          city: profileRow?.city || user.city || "",
+          birthDate: profileRow?.birth_date || user.birthDate || "",
+          gender: profileRow?.gender || user.gender || "",
+          avatar,
+          cover,
+          avatarPath: profileRow?.avatar_path || "",
+          coverPath: profileRow?.cover_path || "",
+        };
+
+        if (!cancelled) {
+          setSettings(nextSettings);
+          setProfile(nextProfile);
+          publishSettings(nextSettings, false);
+          publishProfile(nextProfile, false);
+        }
+      } catch (error) {
+        console.error("تعذر تحميل إعدادات الحساب من Supabase:", error);
+        if (!cancelled) setProfileMessage("تعذر تحميل بعض بيانات الحساب. حاول التحديث.");
+      } finally {
+        if (!cancelled) setLoadingAccount(false);
+      }
+    }
+
+    void loadAccount();
+    return () => { cancelled = true; };
+  }, []);
+
+  const updateSetting = (key, value) => {
+    setSettings((current) => {
+      const next = { ...current, [key]: value };
+      publishSettings(next, true);
+      return next;
+    });
+  };
+
+  const profileEdit = useRef(false);
+  const updateProfile = (key, value) => {
+    profileEdit.current = true;
+    setProfile(current => ({ ...current, [key]: value }));
+  };
+  useEffect(() => {
+    if (!profileEdit.current || loadingAccount) return undefined;
+    const timer = window.setTimeout(() => { profileEdit.current = false; void publishProfile(profile, true); }, 700);
+    return () => clearTimeout(timer);
+  }, [profile, loadingAccount]);
+
+  const resetAppSettings = () => {
+    const next = { ...DEFAULT_SETTINGS };
+    setSettings(next);
+    publishSettings(next, true);
+  };
+
+  const resetProfile = () => {
+    setProfile({ ...DEFAULT_PROFILE });
+  };
 
   const langMeta = LANGUAGES.find((item) => item.code === settings.language) || LANGUAGES[0];
   const t = TEXT[settings.language] || TEXT.ar;
 
-  useEffect(() => {
-    if (typeof window === "undefined") return undefined;
+  const updateProfileImage = async (key, file) => {
+    if (!file) return;
+    const user = getCurrentUser();
+    if (!user?.id) return;
 
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-    const root = document.documentElement;
-    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    try {
+      setProfileMessage("");
+      const dataUrl = await resizeProfileImage(
+        file,
+        key === "cover" ? 1500 : 640,
+        key === "cover" ? 650 : 640,
+        key === "cover" ? 0.78 : 0.84
+      );
+      const blob = dataUrlToBlob(dataUrl);
+      const path = `${user.id}/${key}-${Date.now()}.jpg`;
+      const { error: uploadError } = await supabase.storage
+        .from("avatars")
+        .upload(path, blob, { contentType: "image/jpeg", upsert: true });
+      if (uploadError) throw uploadError;
 
-    const applyPreferences = () => {
-      const resolvedTheme = settings.theme === "system"
-        ? (media?.matches ? "dark" : "light")
-        : settings.theme;
-
-      root.lang = settings.language;
-      root.dir = langMeta.dir;
-      root.dataset.tibyanTheme = resolvedTheme;
-      root.style.colorScheme = resolvedTheme;
-      root.classList.toggle("tibyan-text-large", settings.largeText);
-      root.classList.toggle("tibyan-high-contrast", settings.highContrast);
-      root.classList.toggle("tibyan-reduced-motion", settings.reducedMotion);
-      root.classList.toggle("tibyan-data-saver", settings.dataSaver);
-      root.classList.toggle("tibyan-hide-sensitive-preview", settings.hideSensitivePreview);
-      root.classList.toggle("tibyan-privacy-lock", settings.lockOnBackground);
-
-      window.dispatchEvent(new CustomEvent("tibyan:settings-changed", { detail: settings }));
-    };
-
-    applyPreferences();
-
-    if (settings.theme === "system" && media) {
-      if (media.addEventListener) media.addEventListener("change", applyPreferences);
-      else media.addListener?.(applyPreferences);
+      await updateCurrentUser({ [key === "cover" ? "coverPath" : "avatarPath"]: path });
+      const signedUrl = await signedAvatarUrl(path);
+      setProfile((current) => {
+        const next = {
+          ...current,
+          [key]: signedUrl || dataUrl,
+          [key === "cover" ? "coverPath" : "avatarPath"]: path,
+        };
+        publishProfile(next, false);
+        return next;
+      });
+      setProfileMessage(t.saved);
+    } catch (error) {
+      console.error("تعذر رفع صورة الملف الشخصي:", error);
+      setProfileMessage(t.imageError);
     }
+  };
 
-    return () => {
-      if (media?.removeEventListener) media.removeEventListener("change", applyPreferences);
-      else media?.removeListener?.(applyPreferences);
-    };
-  }, [settings, langMeta.dir]);
-
-  const updateSetting = (key, value) => {
-    setSettings((current) => ({ ...current, [key]: value }));
+  const removeProfileImage = async (key) => {
+    const user = getCurrentUser();
+    const pathKey = key === "cover" ? "coverPath" : "avatarPath";
+    const existingPath = profile[pathKey];
+    try {
+      if (user?.id && existingPath) {
+        const removed = await supabase.storage.from("avatars").remove([existingPath]);
+        if(removed.error) throw removed.error;
+      }
+      if (user?.id) await updateCurrentUser({ [pathKey]: "" });
+      setProfile((current) => {
+        const next = { ...current, [key]: "", [pathKey]: "" };
+        publishProfile(next, false);
+        return next;
+      });
+      setProfileMessage(t.saved);
+    } catch (error) {
+      console.error("تعذر حذف الصورة:", error);
+      setProfileMessage(t.imageError);
+    }
   };
 
   const resetSettings = () => {
-    setSettings({ ...DEFAULT_SETTINGS });
+    resetAppSettings();
     setActivePanel(null);
   };
 
-  const logout = () => {
-    localStorage.removeItem("tebyan-user");
-    localStorage.removeItem("tebyan-profile");
-    sessionStorage.clear();
-    navigate("/login", { replace: true });
+  const logout = async () => {
+    try {
+      await logoutAuth();
+    } finally {
+      localStorage.removeItem("tebyan-profile");
+      sessionStorage.clear();
+      navigate("/login", { replace: true });
+    }
+  };
+
+  const changeLanguage = (languageCode) => {
+    if (languageCode === settings.language) return;
+
+    // جميع ترجمات صفحة الإعدادات موجودة مسبقًا داخل الملف،
+    // لذلك نغيّر اللغة مباشرة بدون تحميل أو انتظار.
+    updateSetting("language", languageCode);
+
+    if (typeof document !== "undefined") {
+      const selectedLanguage = LANGUAGES.find((item) => item.code === languageCode);
+      document.documentElement.lang = languageCode;
+      document.documentElement.dir = selectedLanguage?.dir || "rtl";
+    }
   };
 
   const settingItems = [
+    { id: "profile", label: t.profile, sub: t.profileSub, Icon: UserIcon, tone: "profile" },
     { id: "language", label: t.language, sub: t.languageSub, Icon: GlobeIcon, tone: "blue" },
     { id: "appearance", label: t.appearance, sub: t.appearanceSub, Icon: AppearanceIcon, tone: "violet" },
     { id: "notifications", label: t.notifications, sub: t.notificationsSub, Icon: BellIcon, tone: "amber" },
@@ -339,29 +776,112 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
     { id: "about", label: t.about, sub: t.aboutSub, Icon: InfoIcon, tone: "slate" },
   ];
 
-  const renderPanel = () => {
-    if (activePanel === "language") {
+  const renderPanelContent = (panelId) => {
+    if (panelId === "profile") {
       return (
-        <section className="tibyan-settings-detail-card">
-          <PanelHeader title={t.selectLanguage} subtitle={t.languageSub} onBack={() => setActivePanel(null)} backLabel={t.back} />
-          <div className="tibyan-language-list">
-            {LANGUAGES.map((language) => (
-              <button key={language.code} type="button" className={`tibyan-language-option ${settings.language === language.code ? "active" : ""}`} onClick={() => updateSetting("language", language.code)}>
-                <span className="tibyan-language-badge">{language.short}</span>
-                <strong>{language.name}</strong>
-                <span className="tibyan-language-check">{settings.language === language.code && <CheckIcon />}</span>
-              </button>
-            ))}
+        <div className="tibyan-profile-settings">
+          <div
+            className={`tibyan-profile-preview ${profile.cover ? "has-cover" : ""}`}
+            style={profile.cover ? { backgroundImage: `linear-gradient(90deg,rgba(5,65,118,.16),rgba(5,65,118,.04)),url("${profile.cover}")` } : undefined}
+          >
+            <span className="tibyan-profile-avatar">
+              {profile.avatar ? <img src={profile.avatar} alt="" /> : <UserIcon />}
+            </span>
+            <div className="tibyan-profile-preview-copy">
+              <strong>{profile.fullName || t.profile}</strong>
+              <small>{profile.phone || profile.email || t.profileSub}</small>
+            </div>
           </div>
-        </section>
+
+          <div className="tibyan-profile-media-actions">
+            <div>
+              <small>{t.profileCover}</small>
+              <div>
+                <label className="tibyan-profile-media-button">
+                  <CameraIcon /> {t.changeCover}
+                  <input type="file" accept="image/*" onChange={(event) => { updateProfileImage("cover", event.target.files?.[0]); event.target.value = ""; }} />
+                </label>
+                {profile.cover && <button type="button" onClick={() => void removeProfileImage("cover")}>{t.removeCover}</button>}
+              </div>
+            </div>
+
+            <div>
+              <small>{t.profileAvatar}</small>
+              <div>
+                <label className="tibyan-profile-media-button">
+                  <CameraIcon /> {t.changeAvatar}
+                  <input type="file" accept="image/*" onChange={(event) => { updateProfileImage("avatar", event.target.files?.[0]); event.target.value = ""; }} />
+                </label>
+                {profile.avatar && <button type="button" onClick={() => void removeProfileImage("avatar")}>{t.removeAvatar}</button>}
+              </div>
+            </div>
+          </div>
+
+          <div className="tibyan-profile-form-grid">
+            <label className="tibyan-profile-field">
+              <span>{t.fullName}</span>
+              <input value={profile.fullName} onChange={(event) => updateProfile("fullName", event.target.value)} placeholder={t.profileNamePlaceholder} autoComplete="name" />
+            </label>
+            <label className="tibyan-profile-field">
+              <span>{t.phone}</span>
+              <input value={profile.phone} onChange={(event) => updateProfile("phone", event.target.value)} placeholder={t.phonePlaceholder} inputMode="tel" autoComplete="tel" />
+            </label>
+            <label className="tibyan-profile-field">
+              <span>{t.email}</span>
+              <input type="email" value={profile.email} readOnly placeholder={t.emailPlaceholder} autoComplete="email" />
+            </label>
+            <label className="tibyan-profile-field">
+              <span>{t.city}</span>
+              <input value={profile.city} onChange={(event) => updateProfile("city", event.target.value)} placeholder={t.cityPlaceholder} autoComplete="address-level2" />
+            </label>
+            <label className="tibyan-profile-field">
+              <span>{t.birthDate}</span>
+              <input type="date" value={profile.birthDate} onChange={(event) => updateProfile("birthDate", event.target.value)} />
+            </label>
+            <label className="tibyan-profile-field">
+              <span>{t.gender}</span>
+              <select value={profile.gender} onChange={(event) => updateProfile("gender", event.target.value)}>
+                <option value="">{t.genderSelect}</option>
+                <option value="male">{t.male}</option>
+                <option value="female">{t.female}</option>
+              </select>
+            </label>
+          </div>
+
+          <p className={`tibyan-profile-hint ${profileMessage === t.imageError ? "error" : ""}`}>
+            {loadingAccount ? "جاري تحميل بيانات الحساب…" : (profileMessage || t.profileHint)}
+          </p>
+        </div>
       );
     }
 
-    if (activePanel === "appearance") {
+    if (panelId === "language") {
+      return (
+        <>
+          <div className="tibyan-language-list">
+            {LANGUAGES.map((language) => (
+              <button
+                key={language.code}
+                type="button"
+                className={`tibyan-language-option ${settings.language === language.code ? "active" : ""}`}
+                onClick={() => changeLanguage(language.code)}
+              >
+                <span className="tibyan-language-badge">{language.short}</span>
+                <strong>{language.name}</strong>
+                <span className="tibyan-language-check">
+                  {settings.language === language.code && <CheckIcon />}
+                </span>
+              </button>
+            ))}
+          </div>
+        </>
+      );
+    }
+
+    if (panelId === "appearance") {
       const themes = [["light", t.themeLight, SunIcon], ["dark", t.themeDark, MoonIcon], ["system", t.themeSystem, DeviceIcon]];
       return (
-        <section className="tibyan-settings-detail-card">
-          <PanelHeader title={t.appearance} subtitle={t.appearanceSub} onBack={() => setActivePanel(null)} backLabel={t.back} />
+        <>
           <div className="tibyan-theme-grid">
             {themes.map(([value, label, ThemeIcon]) => (
               <button key={value} type="button" className={`tibyan-theme-card ${settings.theme === value ? "active" : ""}`} onClick={() => updateSetting("theme", value)}>
@@ -370,105 +890,119 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
             ))}
           </div>
           <p className="tibyan-settings-hint">{t.themeHint}</p>
-        </section>
+        </>
       );
     }
 
-    if (activePanel === "notifications") {
+    if (panelId === "notifications") {
       return (
-        <section className="tibyan-settings-detail-card">
-          <PanelHeader title={t.notifications} subtitle={t.notificationsSub} onBack={() => setActivePanel(null)} backLabel={t.back} />
-          <div className="tibyan-settings-switches">
-            <SettingSwitch label={t.notificationsEnabled} checked={settings.notificationsEnabled} onChange={(v) => updateSetting("notificationsEnabled", v)} />
-            <SettingSwitch label={t.appointmentReminders} checked={settings.appointmentReminders} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("appointmentReminders", v)} />
-            <SettingSwitch label={t.reportNotifications} checked={settings.reportNotifications} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("reportNotifications", v)} />
-            <SettingSwitch label={t.pharmacyNotifications} checked={settings.pharmacyNotifications} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("pharmacyNotifications", v)} />
-          </div>
-        </section>
+        <div className="tibyan-settings-switches">
+          <SettingSwitch label={t.notificationsEnabled} checked={settings.notificationsEnabled} onChange={(v) => updateSetting("notificationsEnabled", v)} />
+          <SettingSwitch label={t.appointmentReminders} checked={settings.appointmentReminders} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("appointmentReminders", v)} />
+          <SettingSwitch label={t.reportNotifications} checked={settings.reportNotifications} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("reportNotifications", v)} />
+          <SettingSwitch label={t.pharmacyNotifications} checked={settings.pharmacyNotifications} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("pharmacyNotifications", v)} />
+        </div>
       );
     }
 
-    if (activePanel === "privacy") {
+    if (panelId === "privacy") {
       return (
-        <section className="tibyan-settings-detail-card">
-          <PanelHeader title={t.privacy} subtitle={t.privacySub} onBack={() => setActivePanel(null)} backLabel={t.back} />
+        <>
           <div className="tibyan-settings-switches">
             <SettingSwitch label={t.lockOnBackground} checked={settings.lockOnBackground} onChange={(v) => updateSetting("lockOnBackground", v)} />
             <SettingSwitch label={t.hideSensitivePreview} checked={settings.hideSensitivePreview} onChange={(v) => updateSetting("hideSensitivePreview", v)} />
           </div>
           <p className="tibyan-settings-hint">{t.privacyHint}</p>
-        </section>
+        </>
       );
     }
 
-    if (activePanel === "accessibility") {
+    if (panelId === "accessibility") {
       return (
-        <section className="tibyan-settings-detail-card">
-          <PanelHeader title={t.accessibility} subtitle={t.accessibilitySub} onBack={() => setActivePanel(null)} backLabel={t.back} />
-          <div className="tibyan-settings-switches">
-            <SettingSwitch label={t.largeText} checked={settings.largeText} onChange={(v) => updateSetting("largeText", v)} />
-            <SettingSwitch label={t.highContrast} checked={settings.highContrast} onChange={(v) => updateSetting("highContrast", v)} />
-            <SettingSwitch label={t.reducedMotion} checked={settings.reducedMotion} onChange={(v) => updateSetting("reducedMotion", v)} />
-          </div>
-        </section>
+        <div className="tibyan-settings-switches">
+          <SettingSwitch label={t.largeText} checked={settings.largeText} onChange={(v) => updateSetting("largeText", v)} />
+          <SettingSwitch label={t.highContrast} checked={settings.highContrast} onChange={(v) => updateSetting("highContrast", v)} />
+          <SettingSwitch label={t.reducedMotion} checked={settings.reducedMotion} onChange={(v) => updateSetting("reducedMotion", v)} />
+        </div>
       );
     }
 
-    if (activePanel === "data") {
+    if (panelId === "data") {
       return (
-        <section className="tibyan-settings-detail-card">
-          <PanelHeader title={t.data} subtitle={t.dataSub} onBack={() => setActivePanel(null)} backLabel={t.back} />
+        <>
           <div className="tibyan-settings-switches">
             <SettingSwitch label={t.dataSaver} checked={settings.dataSaver} onChange={(v) => updateSetting("dataSaver", v)} />
             <SettingSwitch label={t.autoSync} checked={settings.autoSync} onChange={(v) => updateSetting("autoSync", v)} />
           </div>
           <button type="button" className="tibyan-reset-settings" onClick={resetSettings}>{t.resetSettings}</button>
           <p className="tibyan-settings-hint">{t.dataHint}</p>
-        </section>
+        </>
       );
     }
 
-    if (activePanel === "about") {
+    if (panelId === "about") {
       return (
-        <section className="tibyan-settings-detail-card">
-          <PanelHeader title={t.about} subtitle={t.aboutSub} onBack={() => setActivePanel(null)} backLabel={t.back} />
+        <>
           <div className="tibyan-about-card">
             <span className="tibyan-about-logo"><TibyanLogo /></span>
             <div><strong>{t.appName}</strong><small>{t.appTagline}</small></div>
           </div>
           <p className="tibyan-about-copy">{t.aboutBody}</p>
           <div className="tibyan-about-version"><span>{t.version}</span><strong>{t.versionValue}</strong></div>
-        </section>
+        </>
       );
     }
 
-    return (
-      <>
-        <section className="tibyan-settings-hero">
-          <button type="button" className="tibyan-page-back" onClick={() => navigate(homePath)} aria-label={t.back}><ArrowIcon /></button>
-          <div className="tibyan-settings-hero-icon"><SettingsIcon /></div>
-          <div className="tibyan-settings-hero-copy"><strong>{t.settings}</strong><small>{t.settingsSubtitle}</small></div>
-          <span className="tibyan-settings-saved"><i />{t.saved}</span>
-        </section>
-
-        <section className="tibyan-settings-grid" aria-label={t.settings}>
-          {settingItems.map(({ id, label, sub, Icon, tone }) => (
-            <button key={id} type="button" className="tibyan-settings-item" onClick={() => setActivePanel(id)}>
-              <IconTile tone={tone}><Icon /></IconTile>
-              <span className="tibyan-settings-item-copy"><strong>{label}</strong><small>{sub}</small></span>
-              <ChevronIcon className="tibyan-settings-chevron" />
-            </button>
-          ))}
-        </section>
-
-        <button type="button" className="tibyan-settings-logout" onClick={logout}>
-          <IconTile tone="danger"><LogoutIcon /></IconTile>
-          <span><strong>{t.logout}</strong></span>
-          <ChevronIcon />
-        </button>
-      </>
-    );
+    return null;
   };
+
+  const renderPanel = () => (
+    <>
+      <section className="tibyan-settings-hero">
+        <div className="tibyan-settings-hero-icon"><SettingsIcon /></div>
+        <div className="tibyan-settings-hero-copy"><strong>{t.settings}</strong><small>{t.settingsSubtitle}</small></div>
+        <button type="button" className="tibyan-page-back" onClick={() => navigate(homePath)} aria-label={t.back}><ArrowIcon /></button>
+      </section>
+
+      <section className="tibyan-settings-grid" aria-label={t.settings}>
+        {settingItems.map(({ id, label, sub, Icon, tone }) => {
+          const isOpen = activePanel === id;
+          return (
+            <div key={id} className={`tibyan-settings-accordion ${id === "profile" ? "profile" : ""} ${isOpen ? "open" : ""}`}>
+              <button
+                type="button"
+                className={`tibyan-settings-item ${isOpen ? "open" : ""}`}
+                onClick={() => setActivePanel((current) => current === id ? null : id)}
+                aria-expanded={isOpen}
+                aria-controls={`tibyan-settings-panel-${id}`}
+              >
+                <IconTile tone={tone}><Icon /></IconTile>
+                <span className="tibyan-settings-item-copy"><strong>{label}</strong><small>{sub}</small></span>
+                <ChevronIcon className="tibyan-settings-chevron" />
+              </button>
+
+              <div
+                id={`tibyan-settings-panel-${id}`}
+                className={`tibyan-settings-dropdown ${isOpen ? "open" : ""}`}
+              >
+                {isOpen && (
+                  <div className="tibyan-settings-dropdown-inner">
+                    {renderPanelContent(id)}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+
+      <button type="button" className="tibyan-settings-logout" onClick={logout}>
+        <IconTile tone="danger"><LogoutIcon /></IconTile>
+        <span><strong>{t.logout}</strong></span>
+        <ChevronIcon />
+      </button>
+    </>
+  );
 
   return (
     <div className="tibyan-settings-page-shell" dir={langMeta.dir}>
@@ -501,24 +1035,58 @@ const SETTINGS_STYLES = `
   .tibyan-settings-orb.orb-one{width:330px;height:330px;top:-110px;right:-90px;background:radial-gradient(circle at 35% 35%,rgba(48,207,205,.32),rgba(8,118,217,.05) 62%,transparent 70%)}
   .tibyan-settings-orb.orb-two{width:420px;height:420px;bottom:-210px;left:-170px;background:radial-gradient(circle at 45% 45%,rgba(8,118,217,.17),rgba(53,200,111,.04) 60%,transparent 72%)}
 
-  .tibyan-settings-hero{position:relative;display:grid;grid-template-columns:46px 64px minmax(0,1fr) auto;align-items:center;gap:14px;padding:18px;border:1px solid rgba(8,118,217,.10);border-radius:26px;background:rgba(255,255,255,.90);box-shadow:0 20px 55px rgba(3,77,132,.10);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+  .tibyan-settings-hero{position:relative;display:grid;grid-template-columns:64px minmax(0,1fr) 46px;align-items:center;gap:14px;padding:18px;border:1px solid rgba(8,118,217,.10);border-radius:26px;background:rgba(255,255,255,.90);box-shadow:0 20px 55px rgba(3,77,132,.10);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
   .tibyan-page-back{width:44px;height:44px;display:grid;place-items:center;border:1px solid rgba(8,118,217,.10);border-radius:14px;background:#f7fcff;color:#0876d9;box-shadow:0 8px 20px rgba(3,77,132,.07)}
   .tibyan-page-back svg{width:19px;height:19px}
   [dir="ltr"] .tibyan-page-back svg{transform:scaleX(-1)}
-  .tibyan-settings-hero-icon{width:64px;height:64px;display:grid;place-items:center;border-radius:21px;color:#fff;background:linear-gradient(145deg,#0876d9,#0bb8bb 58%,#35c86f);box-shadow:0 15px 34px rgba(8,118,217,.25),inset 0 1px 0 rgba(255,255,255,.45);transform:perspective(180px) rotateX(5deg) rotateY(-5deg)}
-  .tibyan-settings-hero-icon svg{width:31px;height:31px;filter:drop-shadow(0 2px 2px rgba(0,50,90,.2))}
+  .tibyan-settings-hero-icon{width:64px;height:64px;display:grid;place-items:center;color:#0876d9;background:transparent;box-shadow:none;transform:none}
+  .tibyan-settings-hero-icon svg{width:34px;height:34px;filter:none}
   .tibyan-settings-hero-copy strong,.tibyan-settings-hero-copy small{display:block}.tibyan-settings-hero-copy strong{color:#075b96;font-size:24px;font-weight:950}.tibyan-settings-hero-copy small{margin-top:5px;color:#7191a2;font-size:11px;font-weight:750}
-  .tibyan-settings-saved{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border-radius:999px;background:#effbf4;color:#2f8b59;font-size:9px;font-weight:900;white-space:nowrap}.tibyan-settings-saved i{width:7px;height:7px;border-radius:50%;background:#35c86f;box-shadow:0 0 0 3px rgba(53,200,111,.13)}
 
-  .tibyan-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-  .tibyan-settings-item,.tibyan-settings-logout{width:100%;display:grid;grid-template-columns:56px minmax(0,1fr) 20px;align-items:center;gap:12px;padding:12px;border:1px solid rgba(7,92,145,.08);border-radius:20px;background:rgba(255,255,255,.88);color:#315f7a;text-align:start;box-shadow:0 11px 26px rgba(3,77,132,.055);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease,background .18s ease}
+  .tibyan-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+  .tibyan-settings-accordion{min-width:0;display:grid;gap:0}
+  .tibyan-settings-item,.tibyan-settings-logout{width:100%;display:grid;grid-template-columns:56px minmax(0,1fr) 20px;align-items:center;gap:12px;padding:12px;border:1px solid rgba(7,92,145,.08);border-radius:20px;background:rgba(255,255,255,.88);color:#315f7a;text-align:start;box-shadow:0 11px 26px rgba(3,77,132,.055);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease,background .18s ease,border-radius .18s ease}
   .tibyan-settings-item:hover{transform:translateY(-2px);border-color:rgba(8,118,217,.16);background:#fff;box-shadow:0 16px 34px rgba(3,77,132,.09)}
+  .tibyan-settings-accordion.open .tibyan-settings-item{border-radius:20px 20px 14px 14px;border-color:rgba(8,118,217,.16);background:#fff}
   .tibyan-settings-item-copy{min-width:0}.tibyan-settings-item-copy strong,.tibyan-settings-item-copy small{display:block}.tibyan-settings-item-copy strong{font-size:13px;font-weight:900;color:#244f69}.tibyan-settings-item-copy small{margin-top:3px;color:#8aa0ad;font-size:9.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tibyan-settings-chevron{width:16px;height:16px;color:#a0b3be;transform:scaleX(-1)}[dir="ltr"] .tibyan-settings-chevron{transform:none}
+  .tibyan-settings-chevron{width:16px;height:16px;color:#a0b3be;transform:scaleX(-1);transition:transform .2s ease,color .2s ease}[dir="ltr"] .tibyan-settings-chevron{transform:none}
+  .tibyan-settings-accordion.open .tibyan-settings-chevron{transform:rotate(90deg);color:#0876d9}[dir="ltr"] .tibyan-settings-accordion.open .tibyan-settings-chevron{transform:rotate(90deg)}
+  .tibyan-settings-dropdown{display:none}
+  .tibyan-settings-dropdown.open{display:block}
+  .tibyan-settings-dropdown-inner{display:grid;gap:12px;margin-top:7px;padding:12px;border:1px solid rgba(8,118,217,.09);border-radius:14px 14px 20px 20px;background:rgba(255,255,255,.92);box-shadow:0 13px 30px rgba(3,77,132,.065)}
 
-  .tibyan-settings-icon3d{position:relative;width:54px;height:54px;display:grid;place-items:center;border-radius:18px;color:#fff;box-shadow:0 10px 20px rgba(3,77,132,.17),inset 0 1px 0 rgba(255,255,255,.54),inset 0 -9px 18px rgba(0,25,66,.12);transform:perspective(170px) rotateX(7deg) rotateY(-7deg);overflow:hidden}
-  .tibyan-settings-icon3d::before{content:"";position:absolute;inset:2px 4px auto;height:45%;border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.46),rgba(255,255,255,0));pointer-events:none}.tibyan-settings-icon3d::after{content:"";position:absolute;left:9px;right:9px;bottom:4px;height:6px;border-radius:50%;background:rgba(0,0,0,.12);filter:blur(3px)}.tibyan-settings-icon3d svg{position:relative;z-index:2;width:25px;height:25px;filter:drop-shadow(0 2px 2px rgba(0,30,60,.18))}
-  .tibyan-settings-icon3d.blue{background:linear-gradient(145deg,#0a92ed,#0864d7)}.tibyan-settings-icon3d.violet{background:linear-gradient(145deg,#9b73ff,#6550d9)}.tibyan-settings-icon3d.amber{background:linear-gradient(145deg,#ffbf48,#e88a18)}.tibyan-settings-icon3d.emerald{background:linear-gradient(145deg,#45d78a,#08a888)}.tibyan-settings-icon3d.cyan{background:linear-gradient(145deg,#2bd4d4,#0798bf)}.tibyan-settings-icon3d.rose{background:linear-gradient(145deg,#ff7f9b,#df4d79)}.tibyan-settings-icon3d.slate{background:linear-gradient(145deg,#7e9db0,#47697e)}.tibyan-settings-icon3d.danger{background:linear-gradient(145deg,#ff7a7a,#d93645)}
+  .tibyan-settings-accordion.profile.open{grid-column:1/-1}
+  .tibyan-profile-settings{display:grid;gap:13px}
+  .tibyan-profile-preview{position:relative;min-height:172px;display:flex;align-items:flex-end;gap:13px;padding:18px;overflow:hidden;border:1px solid rgba(8,118,217,.10);border-radius:19px;background:radial-gradient(circle at 15% 10%,rgba(46,207,205,.26),transparent 32%),linear-gradient(135deg,#0a78d1 0%,#0a9eb5 58%,#35c86f 130%);background-size:cover;background-position:center;color:#fff}
+  .tibyan-profile-preview::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 22%,rgba(3,38,68,.52) 100%);pointer-events:none}
+  .tibyan-profile-avatar{position:relative;z-index:2;width:78px;height:78px;flex:0 0 78px;display:grid;place-items:center;overflow:hidden;border:4px solid rgba(255,255,255,.94);border-radius:50%;background:#f6fbfe;color:#0876d9;box-shadow:0 10px 24px rgba(1,40,70,.22)}
+  .tibyan-profile-avatar img{width:100%;height:100%;display:block;object-fit:cover}
+  .tibyan-profile-avatar svg{width:34px;height:34px}
+  .tibyan-profile-preview-copy{position:relative;z-index:2;min-width:0;padding-bottom:5px}
+  .tibyan-profile-preview-copy strong,.tibyan-profile-preview-copy small{display:block}
+  .tibyan-profile-preview-copy strong{font-size:20px;font-weight:950;text-shadow:0 2px 8px rgba(0,40,75,.25)}
+  .tibyan-profile-preview-copy small{margin-top:3px;font-size:10px;font-weight:750;opacity:.92}
+  .tibyan-profile-media-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  .tibyan-profile-media-actions>div{display:grid;gap:7px;padding:11px;border:1px solid rgba(7,92,145,.08);border-radius:15px;background:#fff}
+  .tibyan-profile-media-actions small{color:#7895a5;font-size:9px;font-weight:850}
+  .tibyan-profile-media-actions>div>div{display:flex;flex-wrap:wrap;gap:7px}
+  .tibyan-profile-media-button,.tibyan-profile-media-actions button{min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 10px;border-radius:11px;font-size:9px;font-weight:900}
+  .tibyan-profile-media-button{border:0;background:linear-gradient(145deg,#0876d9,#0aa9ba);color:#fff;cursor:pointer}
+  .tibyan-profile-media-button input{display:none}
+  .tibyan-profile-media-button svg{width:15px;height:15px}
+  .tibyan-profile-media-actions button{border:1px solid rgba(217,54,69,.10);background:#fff7f7;color:#c84150}
+  .tibyan-profile-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .tibyan-profile-field{display:grid;gap:6px;min-width:0}
+  .tibyan-profile-field>span{color:#315f7a;font-size:10px;font-weight:900}
+  .tibyan-profile-field input,.tibyan-profile-field select{width:100%;min-width:0;min-height:44px;padding:9px 11px;border:1px solid rgba(7,92,145,.12);border-radius:12px;outline:0;background:#f9fcfe;color:#315f7a;font:inherit;font-size:11px}
+  .tibyan-profile-field input:focus,.tibyan-profile-field select:focus{border-color:#0aa9ba;box-shadow:0 0 0 3px rgba(10,169,186,.08);background:#fff}
+  .tibyan-profile-hint{margin:0;padding:10px 11px;border-radius:12px;background:#eff8fb;color:#678797;font-size:9px;font-weight:750;line-height:1.7}
+  .tibyan-profile-hint.error{background:#fff3f3;color:#b6424e}
+
+  .tibyan-settings-icon3d{position:relative;width:54px;height:54px;display:grid;place-items:center;background:transparent;box-shadow:none;transform:none;overflow:visible}
+  .tibyan-settings-icon3d::before,.tibyan-settings-icon3d::after{display:none}
+  .tibyan-settings-icon3d svg{position:relative;z-index:2;width:29px;height:29px;filter:none}
+  .tibyan-settings-icon3d.profile{color:#0a8f9d}.tibyan-settings-icon3d.blue{color:#0876d9}.tibyan-settings-icon3d.violet{color:#7558df}.tibyan-settings-icon3d.amber{color:#e8931d}.tibyan-settings-icon3d.emerald{color:#12a987}.tibyan-settings-icon3d.cyan{color:#0798bf}.tibyan-settings-icon3d.rose{color:#df4d79}.tibyan-settings-icon3d.slate{color:#55778b}.tibyan-settings-icon3d.danger{color:#d93645}
 
   .tibyan-settings-logout{grid-template-columns:56px minmax(0,1fr) 20px;border-color:rgba(217,54,69,.10);background:rgba(255,248,248,.92);color:#d93645}.tibyan-settings-logout strong{font-size:13px;font-weight:900}.tibyan-settings-logout>svg{width:16px;height:16px;opacity:.55;transform:scaleX(-1)}[dir="ltr"] .tibyan-settings-logout>svg{transform:none}
 
@@ -534,9 +1102,10 @@ const SETTINGS_STYLES = `
   .tibyan-reset-settings{width:100%;min-height:46px;padding:9px 12px;border:1px solid rgba(217,54,69,.11);border-radius:14px;background:#fff7f7;color:#c84150;font-size:11px;font-weight:900}.tibyan-reset-settings:hover{background:#fff0f0}
   .tibyan-about-card{display:flex;align-items:center;gap:14px;padding:14px;border:1px solid rgba(8,118,217,.09);border-radius:20px;background:linear-gradient(145deg,#fff,#f0fbff)}.tibyan-about-logo{width:78px;height:78px;flex:0 0 78px;display:block}.tibyan-about-logo svg{width:100%;height:100%;overflow:visible}.tibyan-about-card strong,.tibyan-about-card small{display:block}.tibyan-about-card strong{color:#075dab;font-size:20px;font-weight:950}.tibyan-about-card small{margin-top:3px;color:#59a0ae;font-size:10px;font-weight:800}.tibyan-about-copy{margin:0;padding:4px 6px;color:#648696;font-size:10.5px;font-weight:700;line-height:1.9}.tibyan-about-version{display:flex;align-items:center;justify-content:space-between;padding:12px 13px;border-radius:14px;background:#fff;color:#7593a2;font-size:10px;font-weight:800}.tibyan-about-version strong{color:#315f7a}
 
-  html[data-tibyan-theme="dark"] body{background-color:#071521;color:#e8f3f7}html[data-tibyan-theme="dark"] .tibyan-settings-page{background:linear-gradient(180deg,#071521,#0a1d2b);color:#d7eef7}html[data-tibyan-theme="dark"] .tibyan-settings-hero,html[data-tibyan-theme="dark"] .tibyan-settings-item,html[data-tibyan-theme="dark"] .tibyan-settings-logout,html[data-tibyan-theme="dark"] .tibyan-settings-detail-card,html[data-tibyan-theme="dark"] .tibyan-language-option,html[data-tibyan-theme="dark"] .tibyan-theme-card,html[data-tibyan-theme="dark"] .tibyan-setting-switch-row,html[data-tibyan-theme="dark"] .tibyan-about-card,html[data-tibyan-theme="dark"] .tibyan-about-version,html[data-tibyan-theme="dark"] .tibyan-settings-back,html[data-tibyan-theme="dark"] .tibyan-page-back{background:#102b3c;border-color:rgba(129,216,236,.09)}html[data-tibyan-theme="dark"] .tibyan-settings-hero-copy strong,html[data-tibyan-theme="dark"] .tibyan-settings-item-copy strong,html[data-tibyan-theme="dark"] .tibyan-setting-switch-copy strong,html[data-tibyan-theme="dark"] .tibyan-settings-subhead strong,html[data-tibyan-theme="dark"] .tibyan-about-version strong{color:#d7eef7}html[data-tibyan-theme="dark"] .tibyan-settings-hero-copy small,html[data-tibyan-theme="dark"] .tibyan-settings-item-copy small,html[data-tibyan-theme="dark"] .tibyan-setting-switch-copy small,html[data-tibyan-theme="dark"] .tibyan-settings-subhead small,html[data-tibyan-theme="dark"] .tibyan-settings-hint,html[data-tibyan-theme="dark"] .tibyan-about-copy,html[data-tibyan-theme="dark"] .tibyan-about-version{color:#84a9b8}html[data-tibyan-theme="dark"] .tibyan-language-option,html[data-tibyan-theme="dark"] .tibyan-theme-card{color:#c8e1ea}
+  html[data-tibyan-theme="dark"] body{background-color:#071521;color:#e8f3f7}html[data-tibyan-theme="dark"] .tibyan-settings-page{background:linear-gradient(180deg,#071521,#0a1d2b);color:#d7eef7}html[data-tibyan-theme="dark"] .tibyan-settings-hero,html[data-tibyan-theme="dark"] .tibyan-settings-item,html[data-tibyan-theme="dark"] .tibyan-settings-logout,html[data-tibyan-theme="dark"] .tibyan-settings-detail-card,html[data-tibyan-theme="dark"] .tibyan-settings-dropdown-inner,html[data-tibyan-theme="dark"] .tibyan-language-option,html[data-tibyan-theme="dark"] .tibyan-theme-card,html[data-tibyan-theme="dark"] .tibyan-setting-switch-row,html[data-tibyan-theme="dark"] .tibyan-about-card,html[data-tibyan-theme="dark"] .tibyan-about-version,html[data-tibyan-theme="dark"] .tibyan-settings-back,html[data-tibyan-theme="dark"] .tibyan-page-back{background:#102b3c;border-color:rgba(129,216,236,.09)}html[data-tibyan-theme="dark"] .tibyan-settings-hero-copy strong,html[data-tibyan-theme="dark"] .tibyan-settings-item-copy strong,html[data-tibyan-theme="dark"] .tibyan-setting-switch-copy strong,html[data-tibyan-theme="dark"] .tibyan-settings-subhead strong,html[data-tibyan-theme="dark"] .tibyan-about-version strong{color:#d7eef7}html[data-tibyan-theme="dark"] .tibyan-settings-hero-copy small,html[data-tibyan-theme="dark"] .tibyan-settings-item-copy small,html[data-tibyan-theme="dark"] .tibyan-setting-switch-copy small,html[data-tibyan-theme="dark"] .tibyan-settings-subhead small,html[data-tibyan-theme="dark"] .tibyan-settings-hint,html[data-tibyan-theme="dark"] .tibyan-about-copy,html[data-tibyan-theme="dark"] .tibyan-about-version{color:#84a9b8}html[data-tibyan-theme="dark"] .tibyan-language-option,html[data-tibyan-theme="dark"] .tibyan-theme-card{color:#c8e1ea}html[data-tibyan-theme="dark"] .tibyan-profile-media-actions>div,html[data-tibyan-theme="dark"] .tibyan-profile-field input,html[data-tibyan-theme="dark"] .tibyan-profile-field select{background:#102b3c;border-color:rgba(129,216,236,.09);color:#d7eef7}html[data-tibyan-theme="dark"] .tibyan-profile-field>span{color:#d7eef7}html[data-tibyan-theme="dark"] .tibyan-profile-hint{background:#0b2230;color:#84a9b8}
   html.tibyan-text-large body{font-size:112%}html.tibyan-high-contrast body{filter:contrast(1.08) saturate(1.04)}html.tibyan-reduced-motion *,html.tibyan-reduced-motion *::before,html.tibyan-reduced-motion *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
 
-  @media(max-width:760px){.tibyan-settings-page{min-height:calc(100vh - 70px);padding:18px 10px 34px}.tibyan-settings-container{gap:10px}.tibyan-settings-hero{grid-template-columns:42px 52px minmax(0,1fr);gap:10px;padding:12px;border-radius:21px}.tibyan-settings-hero-icon{width:52px;height:52px;border-radius:18px}.tibyan-settings-hero-icon svg{width:26px;height:26px}.tibyan-settings-hero-copy strong{font-size:18px}.tibyan-settings-hero-copy small{font-size:9px}.tibyan-settings-saved{grid-column:2/-1;justify-self:start}.tibyan-settings-grid{grid-template-columns:1fr;gap:8px}.tibyan-settings-item,.tibyan-settings-logout{grid-template-columns:50px minmax(0,1fr) 18px;gap:10px;padding:9px;border-radius:17px}.tibyan-settings-icon3d{width:48px;height:48px;border-radius:16px}.tibyan-settings-icon3d svg{width:23px;height:23px}.tibyan-settings-detail-card{padding:11px;border-radius:21px}.tibyan-language-list{grid-template-columns:1fr}.tibyan-theme-grid{gap:7px}.tibyan-theme-card{min-height:96px}.tibyan-settings-subhead strong{font-size:14px}}
-  @media(max-width:390px){.tibyan-settings-hero{grid-template-columns:40px 48px minmax(0,1fr);gap:8px}.tibyan-page-back{width:40px;height:40px}.tibyan-settings-hero-icon{width:48px;height:48px}.tibyan-settings-hero-copy strong{font-size:16px}.tibyan-theme-grid{grid-template-columns:1fr}.tibyan-theme-card{min-height:76px;grid-template-columns:42px 1fr auto;justify-items:start;align-content:center}.tibyan-theme-card>span{width:42px;height:42px}.tibyan-settings-item-copy small{font-size:8.5px}}
+  @media(max-width:760px){.tibyan-profile-media-actions,.tibyan-profile-form-grid{grid-template-columns:1fr}.tibyan-profile-preview{min-height:150px;padding:14px}.tibyan-profile-avatar{width:68px;height:68px;flex-basis:68px}.tibyan-profile-preview-copy strong{font-size:17px}}
+  @media(max-width:760px){.tibyan-settings-page{min-height:calc(100vh - 70px);padding:18px 10px 34px}.tibyan-settings-container{gap:10px}.tibyan-settings-hero{grid-template-columns:52px minmax(0,1fr) 42px;gap:10px;padding:12px;border-radius:21px}.tibyan-settings-hero-icon{width:52px;height:52px}.tibyan-settings-hero-icon svg{width:29px;height:29px}.tibyan-settings-hero-copy strong{font-size:18px}.tibyan-settings-hero-copy small{font-size:9px}.tibyan-settings-grid{grid-template-columns:1fr;gap:8px}.tibyan-settings-item,.tibyan-settings-logout{grid-template-columns:50px minmax(0,1fr) 18px;gap:10px;padding:9px;border-radius:17px}.tibyan-settings-icon3d{width:48px;height:48px;border-radius:16px}.tibyan-settings-icon3d svg{width:27px;height:27px}.tibyan-settings-detail-card{padding:11px;border-radius:21px}.tibyan-language-list{grid-template-columns:1fr}.tibyan-theme-grid{gap:7px}.tibyan-theme-card{min-height:96px}.tibyan-settings-subhead strong{font-size:14px}}
+  @media(max-width:390px){.tibyan-settings-hero{grid-template-columns:48px minmax(0,1fr) 40px;gap:8px}.tibyan-page-back{width:40px;height:40px}.tibyan-settings-hero-icon{width:48px;height:48px}.tibyan-settings-hero-copy strong{font-size:16px}.tibyan-theme-grid{grid-template-columns:1fr}.tibyan-theme-card{min-height:76px;grid-template-columns:42px 1fr auto;justify-items:start;align-content:center}.tibyan-theme-card>span{width:42px;height:42px}.tibyan-settings-item-copy small{font-size:8.5px}}
 `;

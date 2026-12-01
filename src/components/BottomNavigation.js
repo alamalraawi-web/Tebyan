@@ -908,6 +908,12 @@ export default function BottomNavigation() {
           50% { transform: translateX(-50%) scale(.72); opacity: .58; }
         }
 
+        @media (min-width: 901px) {
+          .tibyan-luxury-dock {
+            display: none !important;
+          }
+        }
+
         @media (min-width: 1101px) {
           .tibyan-luxury-dock {
             width: min(calc(100% - 40px), 920px);

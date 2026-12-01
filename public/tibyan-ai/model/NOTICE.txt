@@ -1,0 +1,1 @@
+Derived from LaurianeMD/vit-skin-disease at 1b4fccab2c8b83bf6964e394c40f0dcdd21b1d1c. Original model author listed in ORIGINAL_MODEL_CARD.md. Converted to ONNX and dynamically quantized (INT8); no retraining. Apache-2.0. Research/education only, no clinical validation. Quantization may alter outputs.

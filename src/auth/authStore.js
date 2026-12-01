@@ -1,7 +1,53 @@
-const USERS_KEY = 'tebyan-users';
+import { supabase } from '../lib/supabaseClient.js';
+import { IS_ADMIN_PORTAL, isPortalRoleAllowed, wrongPortalError } from '../lib/portalMode.js';
+
 const SESSION_KEY = 'tebyan-session';
 const LEGACY_USER_KEY = 'tebyan-user';
 const LEGACY_PROFILE_KEY = 'tebyan-profile';
+const PHONE_LOGIN_DOMAIN = 'login.tibyan.app';
+
+const SPECIALTY_ALIASES = {
+  'باطنية': 'الباطنة',
+  'باطنيه': 'الباطنة',
+  'الباطنية': 'الباطنة',
+  'الباطنيه': 'الباطنة',
+  'الباطنه': 'الباطنة',
+  'قلبية': 'القلب',
+  'قلب': 'القلب',
+  'أطفال': 'الأطفال',
+  'اطفال': 'الأطفال',
+  'جلدية': 'الجلدية',
+  'عظام': 'العظام',
+  'نساء وتوليد': 'النساء والولادة',
+  'نساء وولادة': 'النساء والولادة',
+  'مختبر (تشخيص مخبري)': 'المختبرات الطبية',
+  'مختبرات': 'المختبرات الطبية',
+};
+
+function canonicalSpecialtyName(value) {
+  const text = String(value || '').trim();
+  return SPECIALTY_ALIASES[text] || text;
+}
+
+async function repairDoctorSpecialty(userId, doctor) {
+  if (!doctor || doctor.specialty_id || !doctor.specialty_text) return doctor;
+  const canonical = canonicalSpecialtyName(doctor.specialty_text);
+  if (!canonical) return doctor;
+  const { data: specialty, error } = await supabase
+    .from('medical_specialties')
+    .select('id,name_ar')
+    .eq('name_ar', canonical)
+    .eq('is_active', true)
+    .maybeSingle();
+  if (error || !specialty?.id) return doctor;
+  const updated = await supabase
+    .from('doctor_profiles')
+    .update({ specialty_id: specialty.id, specialty_text: specialty.name_ar })
+    .eq('user_id', userId)
+    .select('*')
+    .maybeSingle();
+  return updated.error || !updated.data ? doctor : updated.data;
+}
 
 export function readJson(key, fallback) {
   try {
@@ -12,100 +58,428 @@ export function readJson(key, fallback) {
   }
 }
 
-export function getUsers() {
-  const users = readJson(USERS_KEY, []);
-  return Array.isArray(users) ? users : [];
-}
-
 export function getSession() {
-  return readJson(SESSION_KEY, null);
+  const session = readJson(SESSION_KEY, null);
+  return isPortalRoleAllowed(session?.user?.role) ? session : null;
 }
 
 export function getCurrentUser() {
   const session = getSession();
-  if (!session?.userId) return null;
-  return getUsers().find((user) => user.id === session.userId) || null;
+  return session?.user || null;
 }
 
 export function roleHome(role) {
+  if (!isPortalRoleAllowed(role)) return IS_ADMIN_PORTAL ? '/admin' : '/login';
+  if (role === 'admin' || role === 'super_admin') return '/admin/dashboard';
   if (role === 'doctor') return '/doctor/dashboard';
   if (role === 'pharmacist') return '/pharmacy/dashboard';
+  if (role === 'clinic_owner') return '/clinic/dashboard';
+  if (role === 'lab_owner') return '/laboratory/dashboard';
   return '/home';
 }
 
-function saveLegacyCompatibility(user) {
-  const legacy = { ...user, loggedIn: true, emailConfirmed: true };
-  localStorage.setItem(LEGACY_USER_KEY, JSON.stringify(legacy));
-  localStorage.setItem(LEGACY_PROFILE_KEY, JSON.stringify(legacy));
+// نوحّد صيغة الرقم حتى ينجح الدخول حتى لو كُتب بمسافات أو شرطات.
+export function normalizePhone(value) {
+  let digits = String(value || '').replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  return digits;
 }
 
-export function createAccount(account) {
-  const users = getUsers();
-  const email = account.email.trim().toLowerCase();
-  if (users.some((user) => user.email === email)) {
-    throw new Error('EMAIL_EXISTS');
+function assertPhone(phone) {
+  if (phone.length < 7 || phone.length > 15) {
+    throw new Error('INVALID_PHONE');
+  }
+}
+
+function assertPin(pin) {
+  if (!/^\d{6}$/.test(String(pin || ''))) {
+    throw new Error('INVALID_PIN');
+  }
+}
+
+// المعرّف الداخلي لا يظهر للمستخدم. الواجهة تعتمد رقم الجوال + رمز الدخول فقط.
+function authEmailForPhone(phoneValue) {
+  const phone = normalizePhone(phoneValue);
+  assertPhone(phone);
+  return `${phone}@${PHONE_LOGIN_DOMAIN}`;
+}
+
+function cacheUser(user) {
+  if(getCurrentUser()?.id && getCurrentUser().id !== user.id){delete window.__TIBYAN_PROFILE__;delete window.__TIBYAN_SETTINGS__;}
+  const safeUser = {
+    ...user,
+    loggedIn: true,
+  };
+
+  // لا نخزن رمز الدخول / كلمة المرور نهائيًا.
+  delete safeUser.password;
+  delete safeUser.pin;
+
+  localStorage.setItem(
+    SESSION_KEY,
+    JSON.stringify({ user: safeUser, userId: safeUser.id, role: safeUser.role })
+  );
+  localStorage.setItem(LEGACY_USER_KEY, JSON.stringify(safeUser));
+  localStorage.setItem(LEGACY_PROFILE_KEY, JSON.stringify(safeUser));
+  window.dispatchEvent(new Event('tibyan:auth-changed'));
+  return safeUser;
+}
+
+
+async function cacheAuthenticatedUser(user) {
+  if (!isPortalRoleAllowed(user?.role)) throw wrongPortalError();
+  const {data,error}=await supabase.auth.getSession();
+  if(error)throw error;
+  if(data?.session?.user?.id!==user.id)throw new Error('SESSION_CHANGED');
+  return cacheUser(user);
+}
+
+function clearCachedUser() {
+  delete window.__TIBYAN_PROFILE__; delete window.__TIBYAN_SETTINGS__;
+  localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem(LEGACY_USER_KEY);
+  localStorage.removeItem(LEGACY_PROFILE_KEY);
+  window.dispatchEvent(new Event('tibyan:auth-changed'));
+}
+
+function normalizeAuthError(error) {
+  const message = String(error?.message || '').toLowerCase();
+  const code = String(error?.code || error?.error_code || '').toLowerCase();
+
+  if (
+    code.includes('user_already_exists') ||
+    message.includes('already registered') ||
+    message.includes('already been registered') ||
+    message.includes('user already registered')
+  ) {
+    return new Error('PHONE_EXISTS');
   }
 
-  const user = {
-    id: globalThis.crypto?.randomUUID?.() || `user-${Date.now()}`,
-    ...account,
+  if (code.includes('invalid_credentials') || message.includes('invalid login credentials')) {
+    return new Error('INVALID_CREDENTIALS');
+  }
+
+  if (code.includes('email_not_confirmed') || message.includes('email not confirmed')) {
+    return new Error('AUTH_CONFIRMATION_REQUIRED');
+  }
+
+  if (code.includes('over_email_send_rate_limit') || message.includes('email rate limit')) {
+    return new Error('AUTH_CONFIRMATION_REQUIRED');
+  }
+
+  if (code.includes('over_request_rate_limit') || message.includes('too many requests')) {
+    return new Error('RATE_LIMIT');
+  }
+
+  return error || new Error('AUTH_ERROR');
+}
+
+async function loadProfile(authUser) {
+  const { data: profile, error } = await supabase
+    .from('profiles')
+    .select('id, role, full_name, phone, birth_date, gender, city, bio, avatar_path, cover_path, account_status, metadata')
+    .eq('id', authUser.id)
+    .single();
+
+  if (error) throw error;
+
+  const base = {
+    id: authUser.id,
+    email: profile.metadata?.contact_email || authUser.user_metadata?.contact_email || '',
+    role: profile.role || 'patient',
+    fullName: profile.full_name || '',
+    phone: profile.phone || authUser.user_metadata?.phone || '',
+    loginPhone: authUser.user_metadata?.phone || profile.phone || '',
+    birthDate: profile.birth_date || null,
+    gender: profile.gender || null,
+    city: profile.city || null,
+    bio: profile.bio || null,
+    avatarPath: profile.avatar_path || null,
+    coverPath: profile.cover_path || null,
+    accountStatus: profile.account_status || 'active',
+  };
+
+  if (!isPortalRoleAllowed(base.role)) throw wrongPortalError();
+
+  if (base.role === 'doctor') {
+    const { data: doctorRow, error: doctorError } = await supabase
+      .from('doctor_profiles')
+      .select('*')
+      .eq('user_id', authUser.id)
+      .maybeSingle();
+    if (doctorError) throw doctorError;
+    const doctor = await repairDoctorSpecialty(authUser.id, doctorRow);
+    return {
+      ...base,
+      specialtyId: doctor?.specialty_id || null,
+      specialty: canonicalSpecialtyName(doctor?.specialty_text || ''),
+      licenseNumber: doctor?.license_number || '',
+      yearsExperience: doctor?.years_experience ?? null,
+      clinicName: doctor?.clinic_name || doctor?.facility_name || '',
+      facilityName: doctor?.facility_name || '',
+      facilityAddress: doctor?.facility_address || '',
+      city: doctor?.city || base.city,
+      availability: doctor?.availability || 'available',
+      consultationFee: Number(doctor?.consultation_fee || 0),
+      currency: doctor?.currency || 'SAR',
+      rating: Number(doctor?.rating || 0),
+      reviewsCount: Number(doctor?.reviews_count || 0),
+      waitMinutes: doctor?.wait_minutes ?? null,
+      languages: doctor?.languages || ['العربية'],
+      acceptsInstant: doctor?.accepts_instant ?? true,
+      isVerified: doctor?.is_verified ?? false,
+    };
+  }
+
+  if (base.role === 'pharmacist') {
+    let { data: pharmacy, error: pharmacyError } = await supabase
+      .from('pharmacies')
+      .select('*')
+      .eq('owner_user_id', authUser.id)
+      .maybeSingle();
+    if (pharmacyError) throw pharmacyError;
+    if (!pharmacy) {
+      const { data: staff, error: staffError } = await supabase
+        .from('pharmacy_staff')
+        .select('pharmacy_id')
+        .eq('user_id', authUser.id)
+        .eq('is_active', true)
+        .limit(1)
+        .maybeSingle();
+      if (staffError) throw staffError;
+      if (staff?.pharmacy_id) {
+        const result = await supabase.from('pharmacies').select('*').eq('id', staff.pharmacy_id).single();
+        if (result.error) throw result.error;
+        pharmacy = result.data;
+      }
+    }
+    return {
+      ...base,
+      pharmacyId: pharmacy?.id || null,
+      labName: pharmacy?.name || '',
+      labAddress: pharmacy?.address || '',
+      pharmacyName: pharmacy?.name || '',
+      pharmacyAddress: pharmacy?.address || '',
+      licenseNumber: pharmacy?.license_number || '',
+    };
+  }
+
+  if (base.role === 'patient' && base.accountStatus === 'active') {
+    // Existing profile roles remain unchanged; the protected facility record is authoritative.
+    const requested = authUser.user_metadata?.facility_kind;
+    let { data: facility, error: facilityError } = await supabase.rpc('tibyan_my_facility');
+    if (facilityError && (requested || !['PGRST202','42883'].includes(facilityError.code))) throw facilityError;
+    if (!facility && ['clinic','lab'].includes(requested)) {
+      const result = await supabase.rpc('tibyan_register_facility', {
+        p_kind: requested, p_name: authUser.user_metadata?.facility_name,
+        p_address: authUser.user_metadata?.facility_address, p_license: authUser.user_metadata?.facility_license,
+      });
+      if (result.error) throw result.error;
+      facility = result.data;
+    }
+    if (facility) return {...base, role: facility.kind === 'clinic' ? 'clinic_owner' : 'lab_owner', facilityId: facility.id, facilityName: facility.name};
+  }
+
+  if (base.role === 'patient') {
+    const { data: patient, error: patientError } = await supabase
+      .from('patient_profiles')
+      .select('*')
+      .eq('user_id', authUser.id)
+      .maybeSingle();
+    if (patientError) throw patientError;
+    return {
+      ...base,
+      bloodType: patient?.blood_type || '',
+      allergies: patient?.allergies || '',
+      chronicConditions: patient?.chronic_conditions || '',
+      currentMedications: patient?.current_medications || '',
+      emergencyContactName: patient?.emergency_contact_name || '',
+      emergencyContactPhone: patient?.emergency_contact_phone || '',
+      insuranceType: patient?.insurance_type || '',
+      insuranceProvider: patient?.insurance_provider || '',
+      insurancePolicyNumber: patient?.insurance_policy_number || '',
+    };
+  }
+
+  return base;
+}
+
+// Reject an inappropriate portal session locally without signing the account out on other devices.
+async function loadPortalProfile(authUser) {
+  try {
+    return await loadProfile(authUser);
+  } catch (error) {
+    if (error?.code === 'WRONG_PORTAL') {
+      const current = await supabase.auth.getSession();
+      if (current.data?.session?.user?.id === authUser.id) {
+        try { await supabase.auth.signOut({ scope: 'local' }); }
+        finally { clearCachedUser(); }
+      }
+    }
+    throw error;
+  }
+}
+
+export async function createAccount(account) {
+  if (IS_ADMIN_PORTAL || !isPortalRoleAllowed(account.role || 'patient')) throw wrongPortalError();
+  const phone = normalizePhone(account.phone);
+  const pin = String(account.pin ?? account.password ?? '');
+  const contactEmail = String(account.email || '').trim().toLowerCase();
+
+  assertPhone(phone);
+  assertPin(pin);
+  if (!/^\S+@\S+\.\S+$/.test(contactEmail)) {
+    throw new Error('INVALID_EMAIL');
+  }
+
+  // حساب المصادقة الداخلي يبقى مبنيًا على رقم الجوال حتى يستطيع المستخدم
+  // تسجيل الدخول من أي جهاز برقم الجوال + الرمز. البريد الحقيقي محفوظ كبيانات حساب.
+  const email = authEmailForPhone(phone);
+  const newFacility = ['clinic_owner','lab_owner'].includes(account.role);
+  const metadata = {
+    role: newFacility ? 'patient' : (account.role || 'patient'),
+    ...(newFacility ? { facility_kind: account.role === 'clinic_owner' ? 'clinic' : 'lab', facility_name: account.labName, facility_address: account.labAddress, facility_license: account.licenseNumber } : {}),
+    fullName: account.fullName || '',
+    full_name: account.fullName || '',
+    phone,
+    contact_email: contactEmail,
+    birthDate: account.birthDate || null,
+    birth_date: account.birthDate || null,
+    gender: account.gender || null,
+    specialty: account.specialty || null,
+    labName: newFacility ? null : (account.labName || null),
+    labAddress: newFacility ? null : (account.labAddress || null),
+    pharmacyName: newFacility ? null : (account.labName || null),
+    pharmacyAddress: newFacility ? null : (account.labAddress || null),
+    bio: account.bio || null,
+    documentName: account.documentName || null,
+    login_method: 'phone_pin',
+  };
+
+  const { data, error } = await supabase.auth.signUp({
     email,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
+    password: pin,
+    options: { data: metadata },
+  });
 
-  localStorage.setItem(USERS_KEY, JSON.stringify([...users, user]));
-  startSession(user);
-  return user;
+  if (error) throw normalizeAuthError(error);
+  if (!data?.user) throw new Error('AUTH_ERROR');
+
+  // Supabase قد يعيد مستخدمًا بلا identities عند محاولة إنشاء نفس الحساب.
+  if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    throw new Error('PHONE_EXISTS');
+  }
+
+  // تبيان لا يستخدم تأكيد البريد. يجب تعطيل Confirm email في إعدادات Supabase.
+  if (!data.session) {
+    throw new Error('AUTH_CONFIRMATION_REQUIRED');
+  }
+
+  // نحفظ البريد الحقيقي أيضًا في profiles.metadata لتبقى بيانات الحساب متاحة للتطبيق.
+  const { error: metadataError } = await supabase
+    .from('profiles')
+    .update({ metadata: { contact_email: contactEmail } })
+    .eq('id', data.user.id);
+  if (metadataError) {
+    console.warn('تعذر حفظ البريد في profiles.metadata:', metadataError);
+  }
+
+  const user = await loadPortalProfile(data.user);
+  if (user.accountStatus !== 'active') {
+    await supabase.auth.signOut({ scope: 'local' });
+    throw new Error('ACCOUNT_INACTIVE');
+  }
+
+  return await cacheAuthenticatedUser(user);
 }
 
-export function startSession(user) {
-  const session = {
-    userId: user.id,
-    role: user.role,
-    startedAt: new Date().toISOString(),
-  };
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  saveLegacyCompatibility(user);
-  return session;
+export async function login(phoneValue, pinValue) {
+  const phone = normalizePhone(phoneValue);
+  const pin = String(pinValue || '');
+
+  assertPhone(phone);
+  assertPin(pin);
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: authEmailForPhone(phone),
+    password: pin,
+  });
+
+  if (error) throw normalizeAuthError(error);
+  if (!data?.user) throw new Error('INVALID_CREDENTIALS');
+
+  const user = await loadPortalProfile(data.user);
+
+  if (user.accountStatus !== 'active') {
+    await supabase.auth.signOut({ scope: 'local' });
+    throw new Error('ACCOUNT_INACTIVE');
+  }
+
+  return await cacheAuthenticatedUser(user);
 }
 
-export function login(emailValue, password) {
-  const email = emailValue.trim().toLowerCase();
-  const user = getUsers().find((item) => item.email === email);
-  if (!user || user.password !== password) throw new Error('INVALID_CREDENTIALS');
-  startSession(user);
-  return user;
+// تبقي جلسة Supabase المستخدم داخل التطبيق على نفس الجهاز/المتصفح.
+export async function restoreSession() {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data?.session?.user) {
+    clearCachedUser();
+    return null;
+  }
+
+  try {
+    const user = await loadPortalProfile(data.session.user);
+    if (user.accountStatus !== 'active') {
+      await supabase.auth.signOut({ scope: 'local' });
+      clearCachedUser();
+      return null;
+    }
+    return await cacheAuthenticatedUser(user);
+  } catch (error) {
+    if (error?.code !== 'WRONG_PORTAL') console.error('تعذر استعادة ملف المستخدم من Supabase:', error);
+    const latest = await supabase.auth.getSession();
+    if (!latest.data?.session?.user || latest.data.session.user.id === data.session.user.id) clearCachedUser();
+    return null;
+  }
 }
 
-export function logout() {
-  localStorage.removeItem(SESSION_KEY);
-  const legacy = readJson(LEGACY_USER_KEY, null);
-  if (legacy) localStorage.setItem(LEGACY_USER_KEY, JSON.stringify({ ...legacy, loggedIn: false }));
+export async function logout() {
+  try {
+    await supabase.auth.signOut({ scope: 'local' });
+  } finally {
+    clearCachedUser();
+  }
 }
 
-export function updateCurrentUser(changes) {
+// دالة جاهزة لربط شاشة "تغيير رمز الدخول" لاحقًا.
+export async function changePin(currentPin, newPin) {
   const current = getCurrentUser();
-  if (!current) throw new Error('NO_SESSION');
-  const users = getUsers().map((user) =>
-    user.id === current.id ? { ...user, ...changes, updatedAt: new Date().toISOString() } : user,
-  );
-  localStorage.setItem(USERS_KEY, JSON.stringify(users));
-  const updated = users.find((user) => user.id === current.id);
-  saveLegacyCompatibility(updated);
-  return updated;
+  if (!current?.phone) throw new Error('NO_SESSION');
+
+  assertPin(currentPin);
+  assertPin(newPin);
+
+  const { error: verifyError } = await supabase.auth.signInWithPassword({
+    email: authEmailForPhone(current.loginPhone || current.phone),
+    password: String(currentPin),
+  });
+  if (verifyError) throw new Error('INVALID_CURRENT_PIN');
+
+  const { error } = await supabase.auth.updateUser({ password: String(newPin) });
+  if (error) throw normalizeAuthError(error);
+  return true;
+}
+
+// Persist all profile sections atomically; never announce success before the database commits.
+export async function updateCurrentUser(changes) {
+  const current=getCurrentUser();if(!current)throw new Error('NO_SESSION');
+  const {error}=await supabase.rpc('tibyan_update_profile',{p_changes:changes});
+  if(error)throw error;
+  const session=await supabase.auth.getSession();
+  if(session.error)throw session.error;
+  if(session.data?.session?.user?.id!==current.id)throw new Error('SESSION_CHANGED');
+  return cacheAuthenticatedUser(await loadPortalProfile(session.data.session.user));
 }
 
 export function migrateLegacyAccount() {
-  if (getUsers().length) return;
-  const legacy = readJson(LEGACY_PROFILE_KEY, null);
-  if (!legacy?.email || !legacy?.role) return;
-  const user = {
-    id: `legacy-${Date.now()}`,
-    ...legacy,
-    password: legacy.password || '123456',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
-  localStorage.setItem(USERS_KEY, JSON.stringify([user]));
+  return null;
 }

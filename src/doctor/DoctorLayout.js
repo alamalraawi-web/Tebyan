@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { NotificationBell, useNotifications } from '../followup/Notifications.js';
+import useAutoRefresh from '../followup/useAutoRefresh.js';
+import { useEffect, useRef, useState } from 'react';
 import {
   NavLink,
   Navigate,
@@ -21,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { getCurrentUser, logout } from '../auth/authStore';
-import { loadDoctorData } from './doctorStore';
+import { initializeDoctorData, loadDoctorData, saveDoctorData, subscribeDoctorData } from './doctorStore';
 import DoctorBottomNavigation from './DoctorBottomNavigation';
 import './doctor.css';
 
@@ -30,6 +32,7 @@ const items = [
   ['/doctor/consultations', 'الاستشارات', MessageCircleMore],
   ['/doctor/patients', 'المرضى', UsersRound],
   ['/doctor/appointments', 'المواعيد', CalendarDays],
+  ['/doctor/nutrition', 'طلبات التغذية', FileHeart],
   ['/doctor/diseases', 'دليل الأمراض', FileHeart],
   ['/doctor/messages', 'الرسائل', MessagesSquare],
   ['/doctor/notifications', 'الإشعارات', Bell],
@@ -37,13 +40,52 @@ const items = [
 ];
 
 export default function DoctorLayout() {
-  const user = useMemo(getCurrentUser, []);
+  const user = getCurrentUser();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
-  const [online, setOnline] = useState(user?.availability !== 'offline');
-  const unread = loadDoctorData('notifications').filter((item) => !item.read).length;
-  const isChat = /^\/doctor\/messages\/[^/]+$/.test(location.pathname);
+  const [online, setOnlineState] = useState(user?.availability !== 'offline');
+  const [savingAvailability, setSavingAvailability] = useState(false);
+  const availabilityLock = useRef(false);
+  const [doctorReady, setDoctorReady] = useState(false);
+  const [doctorError, setDoctorError] = useState('');
+  const [, setRevision] = useState(0);
+  const { unreadCount: unread } = useNotifications();
+  useAutoRefresh(() => initializeDoctorData(true).then(() => { setDoctorError(''); setDoctorReady(true); }).catch(error => { setDoctorError(error.message || 'تعذر التحديث'); setDoctorReady(true); }), user?.id || 'none');
+  const isChat = false;
+
+
+  useEffect(() => {
+    let active = true;
+    initializeDoctorData()
+      .then(() => { if (active) setDoctorReady(true); })
+      .catch((error) => {
+        console.error('تعذر تحميل مساحة الطبيب:', error);
+        if (active) { setDoctorError('تعذر تحميل بيانات الطبيب من قاعدة البيانات.'); setDoctorReady(true); }
+      });
+    const unsubscribe = subscribeDoctorData(() => setRevision((value) => value + 1));
+    return () => { active = false; unsubscribe(); };
+  }, []);
+
+  async function setOnline(next) {
+    if (availabilityLock.current) return;
+    const value = Boolean(typeof next === 'function' ? next(online) : next);
+    availabilityLock.current = true;
+    setSavingAvailability(true);
+    try {
+      const saved = await saveDoctorData('settings', { ...loadDoctorData('settings'), onlineStatus: value });
+      if (saved && getCurrentUser()?.id === user?.id) setOnlineState(value);
+    } finally {
+      availabilityLock.current = false;
+      setSavingAvailability(false);
+    }
+  }
+
+  useEffect(() => {
+    const update = () => setRevision(value => value + 1);
+    window.addEventListener('tibyan:auth-changed', update);
+    return () => window.removeEventListener('tibyan:auth-changed', update);
+  }, []);
 
   useEffect(() => {
     setOpen(false);
@@ -72,16 +114,19 @@ export default function DoctorLayout() {
   if (user.role !== 'doctor') {
     return (
       <Navigate
-        to={user.role === 'pharmacist' ? '/main/pharmacy' : '/home'}
+        to={user.role === 'pharmacist' ? '/pharmacy/dashboard' : '/home'}
         replace
       />
     );
   }
 
+  if (!doctorReady) return <div className="doctor-app" dir="rtl"><div className="doctor-page"><div className="panel empty">جارٍ تحميل بيانات الطبيب من قاعدة البيانات...</div></div></div>;
+  if (doctorError && !loadDoctorData('consultations').length) return <div className="doctor-app" dir="rtl"><div className="doctor-page"><div className="panel empty">{doctorError}</div></div></div>;
+
   const name = user.fullName || 'الطبيب';
 
-  function signOut() {
-    logout();
+  async function signOut() {
+    await logout();
     navigate('/login', { replace: true });
   }
 
@@ -161,6 +206,8 @@ export default function DoctorLayout() {
               type="button"
               className={`availability ${online ? 'on' : ''}`}
               onClick={() => setOnline((value) => !value)}
+              disabled={savingAvailability}
+              aria-busy={savingAvailability}
               aria-label={online ? 'متاح للاستشارات' : 'غير متاح للاستشارات'}
               aria-pressed={online}
             >
@@ -168,18 +215,12 @@ export default function DoctorLayout() {
               <span>{online ? 'متاح للاستشارات' : 'غير متاح'}</span>
             </button>
 
-            <NavLink
-              className="top-bell"
-              to="/doctor/notifications"
-              aria-label={unread > 0 ? `الإشعارات، ${unread} غير مقروءة` : 'الإشعارات'}
-            >
-              <Bell />
-              {unread > 0 && <span>{unread}</span>}
-            </NavLink>
+            <NotificationBell />
           </header>
         )}
 
         <main className={`doctor-page ${isChat ? 'doctor-chat-main' : ''}`}>
+          {doctorError && <p className="tf-error" role="alert">{doctorError}</p>}
           <Outlet context={{ user, name, online, setOnline }} />
         </main>
 

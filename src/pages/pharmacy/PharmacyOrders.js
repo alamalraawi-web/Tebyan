@@ -64,7 +64,7 @@ function downloadOrdersCsv(orders) {
 
 export default function PharmacyOrders() {
   const navigate = useNavigate();
-  const { data, updateSection } = usePharmacyStore();
+  const { data, saving, updateSection } = usePharmacyStore();
   const [activeStatus, setActiveStatus] = useState('all');
   const [search, setSearch] = useState('');
   const [fulfillment, setFulfillment] = useState('all');
@@ -120,29 +120,29 @@ export default function PharmacyOrders() {
     [key]: data.orders.filter((order) => order.status === key).length,
   }), {}), [data.orders]);
 
-  function createOrder(event) {
+  async function createOrder(event) {
     event.preventDefault();
+    if(saving)return;
     if (!newOrder.customerName.trim() || !newOrder.medicine.trim() || !Number(newOrder.price)) return;
 
-    const sequence = 1050 + data.orders.length;
     const created = {
-      id: `TBY-${sequence}`,
+      id: `TBY-M-${Date.now().toString(36).toUpperCase()}`,
       createdAt: new Date().toISOString(),
       status: 'new',
       priority: 'normal',
       customer: {
-        id: `CUS-${Date.now()}`,
+        id: '',
         name: newOrder.customerName.trim(),
-        phone: newOrder.customerPhone.trim() || 'غير مسجل',
+        phone: newOrder.customerPhone.trim(),
         age: null,
-        address: 'طلب مسجل من الصيدلية',
-        allergy: 'غير محدد',
-        chronic: 'غير محدد',
+        address: '',
+        allergy: '',
+        chronic: '',
       },
       medicines: [{
         id: `MANUAL-${Date.now()}`,
         name: newOrder.medicine.trim(),
-        concentration: '—',
+        concentration: '',
         quantity: Number(newOrder.quantity) || 1,
         price: Number(newOrder.price),
         prescription: false,
@@ -155,10 +155,11 @@ export default function PharmacyOrders() {
       deliveryFee: newOrder.fulfillment === 'delivery' ? Number(data.settings.deliveryFee || 0) : 0,
       discount: 0,
       notes: 'طلب يدوي من لوحة الصيدلية.',
-      timeline: [{ id: `TL-${Date.now()}`, status: 'new', label: 'تم إنشاء الطلب يدويًا', at: new Date().toISOString() }],
+      timeline: [],
     };
 
-    updateSection('orders', (orders) => [created, ...orders]);
+    const ok=await updateSection('orders', (orders) => [created, ...orders]);
+    if(!ok)return;
     setShowCreate(false);
     setNewOrder({ customerName: '', customerPhone: '', medicine: '', quantity: 1, price: '', fulfillment: 'pickup', payment: 'cash' });
     navigate(`/pharmacy/orders/${created.id}`);
