@@ -1,3 +1,4 @@
+import { NotificationBell, useNotifications } from '../followup/Notifications.js';
 import { useEffect, useMemo, useState } from 'react';
 import {
   NavLink,
@@ -30,6 +31,7 @@ import './pharmacy.css';
 const navigationItems = [
   { to: '/pharmacy/dashboard', label: 'الرئيسية', icon: LayoutDashboard },
   { to: '/pharmacy/orders', label: 'الطلبات', icon: ShoppingBag, badge: 'newOrders' },
+  { to: '/pharmacy/review-requests', label: 'مراجعة الصور والتقارير', icon: ClipboardCheck },
   { to: '/pharmacy/prescriptions', label: 'الوصفات الطبية', icon: ClipboardCheck, badge: 'pendingPrescriptions' },
   { to: '/pharmacy/inventory', label: 'المخزون والأدوية', icon: Boxes, badge: 'stockAlerts' },
   { to: '/pharmacy/consultations', label: 'الاستشارات', icon: MessageCircleMore },
@@ -56,7 +58,9 @@ export default function PharmacyLayout() {
   const user = useMemo(() => getCurrentUser(), []);
   const navigate = useNavigate();
   const location = useLocation();
-  const { data, summary, updateSection } = usePharmacyStore();
+  const { data, summary, updateSection, loading, error, refresh } = usePharmacyStore();
+  const { unreadCount } = useNotifications();
+  summary.unreadNotifications = unreadCount;
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -107,15 +111,18 @@ export default function PharmacyLayout() {
     return <Navigate to={user.role === 'doctor' ? '/doctor/dashboard' : '/home'} replace />;
   }
 
+  if (loading) return <div className="pharmacy-app" dir="rtl"><div className="pharmacy-page"><div className="pharmacy-panel" style={{margin:'40px auto',maxWidth:520,textAlign:'center'}}>جاري تحميل بيانات الصيدلية من قاعدة البيانات…</div></div></div>;
+  if (error && !data.pharmacyId) return <div className="pharmacy-app" dir="rtl"><div className="pharmacy-page"><div className="pharmacy-panel" style={{margin:'40px auto',maxWidth:620,textAlign:'center'}}><strong>تعذر تحميل بيانات الصيدلية</strong><p>{error}</p><button type="button" className="pharmacy-btn pharmacy-btn-primary" onClick={() => void refresh()}>إعادة المحاولة</button></div></div></div>;
+
   const pharmacistName = user.fullName || data.profile.pharmacistName || 'الصيدلي';
   const pharmacyName = data.settings.pharmacyName || user.labName || data.profile.pharmacyName || 'صيدلية تبيان';
   const pharmacyAddress = data.settings.pharmacyAddress || user.labAddress || data.profile.pharmacyAddress || 'العنوان غير محدد';
   const isOpen = Boolean(data.settings.open);
-  const isChat = /^\/pharmacy\/messages\/[^/]+$/.test(location.pathname);
+  const isChat = false;
   const pageMeta = pageTitles.find((item) => item.pattern.test(location.pathname)) || pageTitles.at(-1);
 
-  function signOut() {
-    logout();
+  async function signOut() {
+    await logout();
     navigate('/login', { replace: true });
   }
 
@@ -208,10 +215,7 @@ export default function PharmacyLayout() {
               <span>{isOpen ? 'الصيدلية مفتوحة' : 'الصيدلية مغلقة'}</span>
             </button>
 
-            <NavLink className="pharmacy-top-bell" to="/pharmacy/notifications" aria-label="الإشعارات">
-              <Bell />
-              {summary.unreadNotifications > 0 && <span>{summary.unreadNotifications}</span>}
-            </NavLink>
+            <NotificationBell />
 
             <div className="pharmacy-top-profile">
               <span>{pharmacistName.trim().charAt(0) || 'ص'}</span>
@@ -224,6 +228,7 @@ export default function PharmacyLayout() {
         )}
 
         <main className={`pharmacy-page ${isChat ? 'pharmacy-chat-main' : ''}`}>
+          {error && <p className="tf-error" role="alert">{error}</p>}
           <Outlet
             context={{
               user,

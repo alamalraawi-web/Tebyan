@@ -1,7 +1,14 @@
+import FollowupPreview from '../followup/FollowupPreview.js';
+import { useRemote } from '../followup/useRemote.js';
+import { result } from '../followup/api.js';
+import { announceRefresh, friendlyError, statusLabel, followupHref } from '../followup/model.js';
 import TibyanHeader from "../components/TibyanHeader";
 
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import NutritionWorkoutPage from "./NutritionWorkoutPage.js";
+import { supabase } from "../lib/supabaseClient";
+import { getCurrentUser } from "../auth/authStore";
 
 function SparklesIcon(props) {
   return (
@@ -143,22 +150,25 @@ function TextSizeIcon(props) {
   );
 }
 
-const aiBenefits = [
-  "تحليل أولي للعادات الغذائية",
-  "اقتراح خطة يومية مرنة",
-  "متابعة الأهداف والتقدم",
-  "إجابات فورية على مدار الساعة",
-];
-
-const humanBenefits = [
-  "استشارة مع مختص تغذية",
-  "خطة علاجية مخصصة",
-  "متابعة دورية وتقييم مستمر",
-  "مراعاة التاريخ الصحي والاحتياجات",
-];
 
 export default function NutritionPage() {
+  const [params] = useSearchParams();
+  return params.get("section") === "workouts" ? <NutritionWorkoutPage /> : <NutritionHome />;
+}
+
+function WorkoutIcon(props) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M7 12h10M4 9v6M7 6v12M17 6v12M20 9v6M2 12h2M20 12h2" /></svg>;
+}
+
+function NutritionHome() {
   const navigate = useNavigate();
+  const [specialist, setSpecialist] = useState('');
+  const [requestError, setRequestError] = useState('');
+  const [requestBusy, setRequestBusy] = useState(false);
+  const requestLock = useRef(false);
+  const requestAttempt = useRef(null);
+  const [latestRequest, setLatestRequest] = useState('');
+  const {data: availableDoctors, error: doctorsError} = useRemote('nutrition-providers:'+(getCurrentUser()?.id||''),()=>result(supabase.from('doctor_directory').select('doctor_id,full_name,specialty').order('full_name')));
   const [activeMode, setActiveMode] = useState(null);
   const [message, setMessage] = useState("");
   const [goal, setGoal] = useState("تحسين نمط الغذاء");
@@ -168,6 +178,7 @@ export default function NutritionPage() {
   const [view, setView] = useState("home");
   const [records, setRecords] = useState([]);
   const [storageReady, setStorageReady] = useState(false);
+  const [recordsLoading, setRecordsLoading] = useState(true);
 
   function goBack() {
     if (window.history.length > 1) navigate(-1);
@@ -175,6 +186,8 @@ export default function NutritionPage() {
   }
 
   function closeModal() {
+    if(requestLock.current)return;
+    requestAttempt.current=null;setLatestRequest('');setRequestError('');
     setActiveMode(null);
     setMessage("");
     setConfirmed(false);
@@ -182,25 +195,35 @@ export default function NutritionPage() {
 
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem("tibyan-nutrition-records");
-      if (saved) setRecords(JSON.parse(saved));
       setLargeText(window.localStorage.getItem("tibyan-nutrition-large-text") === "1");
-    } catch {
-      // تستمر الصفحة بصورة طبيعية إذا لم يكن التخزين المحلي متاحًا.
-    } finally {
-      setStorageReady(true);
-    }
+    } catch {}
+    setStorageReady(true);
+
+    let active = true;
+    const user = getCurrentUser();
+    if (!user?.id) { setRecordsLoading(false); return undefined; }
+    supabase.from('nutrition_requests').select('*').eq('user_id', user.id).order('created_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) { console.error('تعذر تحميل سجل التغذية:', error); return; }
+        setRecords((data || []).map((row) => ({
+          id: row.request_number,
+          dbId: row.id,
+          type: row.request_type === 'human' ? 'human' : 'ai',
+          title: row.request_type === 'human' ? 'طلب استشارة متابعة غذائية مع طبيب' : 'استشارة دكتور التغذية الذكي',
+          detail: row.response_text || [row.goal, row.question].filter(Boolean).join(' — ') || 'طلب تغذية',
+          status: row.status,
+          createdAt: new Intl.DateTimeFormat('ar-SA', { day:'numeric', month:'short', year:'numeric', hour:'numeric', minute:'2-digit' }).format(new Date(row.created_at)),
+        })));
+      })
+      .finally(() => { if (active) setRecordsLoading(false); });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
     if (!storageReady) return;
-    try {
-      window.localStorage.setItem("tibyan-nutrition-records", JSON.stringify(records));
-      window.localStorage.setItem("tibyan-nutrition-large-text", largeText ? "1" : "0");
-    } catch {
-      // لا نوقف تجربة المستخدم عند تعذر الحفظ المحلي.
-    }
-  }, [records, largeText, storageReady]);
+    try { window.localStorage.setItem("tibyan-nutrition-large-text", largeText ? "1" : "0"); } catch {}
+  }, [largeText, storageReady]);
 
   function goTo(nextView) {
     setView(nextView);
@@ -208,27 +231,22 @@ export default function NutritionPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function addRecord(type, title, detail) {
-    const record = {
-      id: `NUT-${Date.now().toString().slice(-7)}`,
-      type,
-      title,
-      detail,
-      createdAt: new Intl.DateTimeFormat("ar-SA", {
-        day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit"
-      }).format(new Date())
-    };
-    setRecords((items) => [record, ...items]);
-  }
-
   function confirmAi() {
-    if (!confirmed) addRecord("ai", "استشارة دكتور التغذية الذكي", `${goal}${message.trim() ? ` — ${message.trim()}` : ""}`);
-    setConfirmed(true);
+    navigate('/main/specialist-ai/nutrition', { state: { initialDraft: `${goal}: ${message.trim()}` } });
   }
-
-  function confirmHuman() {
-    if (!confirmed) addRecord("human", "طلب استشارة أخصائي تغذية بشري", "تم تسجيل طلب حجز ومتابعة شخصية");
-    setConfirmed(true);
+  async function confirmHuman() {
+    if(requestLock.current||confirmed)return;
+    if(!specialist){setRequestError('اختر مقدم الخدمة ليراجع طلبك.');return;}
+    if(!message.trim()){setRequestError('اكتب هدفك أو سؤالك لمقدم الخدمة.');return;}
+    const user=getCurrentUser();if(!user?.id)return;
+    requestLock.current=true;setRequestBusy(true);setRequestError('');
+    const signature=JSON.stringify([user.id,specialist,goal,message]);
+    if(!requestAttempt.current||requestAttempt.current.signature!==signature)requestAttempt.current={id:crypto.randomUUID(),signature};
+    try {
+      let row=await result(supabase.from('nutrition_requests').select('*').eq('id',requestAttempt.current.id).eq('user_id',user.id).maybeSingle());
+      if(!row)row=await result(supabase.from('nutrition_requests').insert({id:requestAttempt.current.id,user_id:user.id,request_type:'human',specialist_user_id:specialist,goal,question:message.trim(),status:'new',metadata:{source:'nutrition_page'}}).select('*').single());
+      setLatestRequest(row.id);setConfirmed(true);announceRefresh();
+    }catch(e){setRequestError(friendlyError(e));}finally{requestLock.current=false;setRequestBusy(false);}
   }
 
   return (
@@ -236,10 +254,7 @@ export default function NutritionPage() {
       <TibyanHeader />
       <main dir="rtl" className={`nutrition-page ${largeText ? "large-text" : ""}`}>
       <div className="nutrition-container">
-        <button type="button" onClick={goBack} className="nutrition-back">
-          <ArrowIcon />
-          العودة
-        </button>
+        
 
         <section className="nutrition-intro" aria-label="مدخل التغذية الذكية">
           <div className="nutrition-banner-menu">
@@ -289,52 +304,31 @@ export default function NutritionPage() {
         </section>
 
         {view === "home" && (<>
-        <section className="nutrition-choices">
-          <article className="nutrition-card">
-            <div className="nutrition-card-head">
-              <span className="nutrition-card-icon blue"><SparklesIcon /></span>
-              <span className="nutrition-label blue-label">متاح 24/7</span>
-            </div>
-
+        <section className="nutrition-choices nutrition-choices-with-workouts">
+          <article className="nutrition-card nutrition-card-compact">
+            <span className="nutrition-card-icon blue"><SparklesIcon /></span>
             <h2>دكتور الذكاء الاصطناعي</h2>
-            <p>مساعد غذائي ذكي يحلل بياناتك الأولية ويقترح خطوات يومية قابلة للتطبيق.</p>
-
-            <ul>
-              {aiBenefits.map((item) => (
-                <li key={item}>
-                  <span><CheckIcon /></span>
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <button type="button" className="nutrition-main-btn" onClick={() => setActiveMode("ai")}>
+            <button type="button" className="nutrition-main-btn" onClick={() => navigate("/main/specialist-ai/nutrition")}>
               <ChatIcon />
-              ابدأ الاستشارة الذكية
+              ابدأ الاستشارة
             </button>
           </article>
 
-          <article className="nutrition-card">
-            <div className="nutrition-card-head">
-              <span className="nutrition-card-icon green"><DoctorIcon /></span>
-              <span className="nutrition-label green-label">متابعة شخصية</span>
-            </div>
-
-            <h2>أخصائي تغذية بشري</h2>
-            <p>تواصل مع مختص مؤهل للحصول على خطة علاجية ومتابعة مستمرة حسب حالتك.</p>
-
-            <ul>
-              {humanBenefits.map((item) => (
-                <li key={item}>
-                  <span className="green-check"><CheckIcon /></span>
-                  {item}
-                </li>
-              ))}
-            </ul>
-
+          <article className="nutrition-card nutrition-card-compact">
+            <span className="nutrition-card-icon green"><DoctorIcon /></span>
+            <h2>متابعة غذائية مع طبيب</h2>
             <button type="button" className="nutrition-main-btn green" onClick={() => setActiveMode("human")}>
               <CalendarIcon />
-              احجز مع أخصائي
+              اختر مقدم الخدمة
+            </button>
+          </article>
+
+          <article className="nutrition-card nutrition-card-compact nutrition-card-workouts">
+            <span className="nutrition-card-icon workout"><WorkoutIcon /></span>
+            <h2>التمارين وبناء العضلات</h2>
+            <button type="button" className="nutrition-main-btn workout" onClick={() => navigate("/main/scans?section=workouts")}>
+              <WorkoutIcon />
+              تصفّح خطط التدريب
             </button>
           </article>
         </section>
@@ -360,57 +354,12 @@ export default function NutritionPage() {
           </div>
         </section>
 
-        <div className="nutrition-warning">
-          <ShieldIcon />
-          <p>
-            الإرشادات الذكية للمساعدة العامة ولا تغني عن تقييم الطبيب أو أخصائي التغذية،
-            خصوصًا عند وجود أمراض مزمنة أو أعراض مقلقة.
-          </p>
-        </div>
+        
         </>)}
 
-        {view === "ops" && (
-          <section className="nutrition-records-page" aria-label="عمليات التغذية">
-            <header className="nutrition-records-head">
-              <div><small>سجل الاستخدام</small><h2>العمليات</h2><p>كل الاستشارات والحجوزات التي نفذتها من صفحة التغذية تظهر هنا.</p></div>
-              <span>{records.length} عملية</span>
-            </header>
-            {records.length ? (
-              <div className="nutrition-record-list">
-                {records.map((item) => (
-                  <article key={item.id}>
-                    <span className={item.type === "ai" ? "record-icon blue" : "record-icon green"}>{item.type === "ai" ? <SparklesIcon /> : <DoctorIcon />}</span>
-                    <div><small>{item.id}</small><h3>{item.title}</h3><p>{item.createdAt}</p></div>
-                    <span className="record-status">مكتملة</span>
-                  </article>
-                ))}
-              </div>
-            ) : (
-              <div className="nutrition-empty"><HistoryIcon /><h3>لا توجد عمليات بعد</h3><p>ابدأ استشارة ذكية أو احجز مع أخصائي، وستظهر العملية هنا تلقائيًا.</p><button type="button" onClick={() => goTo("home")}>ابدأ الآن</button></div>
-            )}
-          </section>
-        )}
+        {view === 'ops' && <FollowupPreview kinds={['nutrition']} title="طلبات التغذية المحفوظة" />}
+        {view === 'reports' && <FollowupPreview kinds={['nutrition']} title="ردود التغذية والتقارير" />}
 
-        {view === "reports" && (
-          <section className="nutrition-records-page" aria-label="تقارير التغذية">
-            <header className="nutrition-records-head">
-              <div><small>ملخصات محفوظة</small><h2>تقارير التغذية</h2><p>ملخص منظم للاستشارات والحجوزات المحفوظة على هذا الجهاز.</p></div>
-              <span>{records.length} تقرير</span>
-            </header>
-            {records.length ? (
-              <div className="nutrition-report-grid">
-                {records.map((item) => (
-                  <article key={item.id}>
-                    <header><span className={item.type === "ai" ? "blue" : "green"}>{item.type === "ai" ? <ReportIcon /> : <CalendarIcon />}</span><em>{item.type === "ai" ? "تحليل ذكي" : "متابعة بشرية"}</em></header>
-                    <small>{item.id}</small><h3>{item.title}</h3><p>{item.detail}</p><footer>{item.createdAt}</footer>
-                  </article>
-                ))}
-              </div>
-            ) : (
-              <div className="nutrition-empty"><ReportIcon /><h3>لا توجد تقارير محفوظة</h3><p>بعد استخدام إحدى خدمات التغذية سيظهر ملخصها هنا تلقائيًا.</p><button type="button" onClick={() => goTo("home")}>اذهب للخدمات</button></div>
-            )}
-          </section>
-        )}
       </div>
 
       {activeMode && (
@@ -428,7 +377,7 @@ export default function NutritionPage() {
               </span>
               <div>
                 <small>{activeMode === "ai" ? "استشارة فورية" : "حجز موعد"}</small>
-                <h2>{activeMode === "ai" ? "دكتور التغذية الذكي" : "أخصائي التغذية البشري"}</h2>
+                <h2>{activeMode === "ai" ? "دكتور التغذية الذكي" : "المتابعة الغذائية البشرية"}</h2>
               </div>
             </div>
 
@@ -452,34 +401,27 @@ export default function NutritionPage() {
 
                 <button type="button" className="nutrition-main-btn" onClick={confirmAi}>
                   <ChatIcon />
-                  إرسال إلى الدكتور الذكي
+                  فتح المساعد الذكي
                 </button>
               </div>
             ) : (
-              <div className="nutrition-times">
-                {[
-                  ["الأحد", "05:00 مساءً"],
-                  ["الاثنين", "07:30 مساءً"],
-                  ["الأربعاء", "04:00 مساءً"],
-                  ["الخميس", "08:00 مساءً"],
-                ].map(([day, time]) => (
-                  <button type="button" key={`${day}-${time}`} onClick={confirmHuman}>
-                    <strong>{day}</strong>
-                    <span>{time}</span>
-                  </button>
-                ))}
-
-                <button type="button" className="nutrition-main-btn green" onClick={confirmHuman}>
-                  <CalendarIcon />
-                  تأكيد طلب الحجز
-                </button>
+              <div className="nutrition-form">
+                <label htmlFor="nutrition-provider">مقدم الخدمة المسجل</label>
+                <select id="nutrition-provider" value={specialist} onChange={e=>setSpecialist(e.target.value)} disabled={requestBusy||confirmed}>
+                  <option value="">اختر مقدم الخدمة</option>{(availableDoctors||[]).map(d=><option key={d.doctor_id} value={d.doctor_id}>{d.full_name} — {d.specialty}</option>)}
+                </select>
+                <p className="tf-muted">القائمة تعرض الأطباء المسجلين وتخصصاتهم الفعلية. لا تعني أن كل طبيب أخصائي تغذية أو أن هناك موعدًا مؤكدًا.</p>
+                <label htmlFor="nutrition-human-question">الهدف أو السؤال</label>
+                <textarea id="nutrition-human-question" maxLength={5000} value={message} onChange={e=>setMessage(e.target.value)} disabled={requestBusy||confirmed} placeholder="اكتب ما تحتاج إلى مراجعته…"/>
+                {(doctorsError||requestError)&&<p role="alert" className="tf-error">{doctorsError||requestError}</p>}
+                <button type="button" className="nutrition-main-btn green" onClick={confirmHuman} disabled={requestBusy||confirmed||!specialist}>{requestBusy?'جارٍ حفظ الطلب…':'إرسال طلب المتابعة'}</button>
               </div>
             )}
 
             {confirmed && (
               <div className="nutrition-success">
                 <CheckIcon />
-                <p>{activeMode === "ai" ? "تم إرسال سؤالك بنجاح." : "تم تسجيل طلب الحجز بنجاح."}</p>
+                <div><p>تم حفظ طلبك لدى مقدم الخدمة. ستجد الرد في المتابعة والإشعارات.</p>{latestRequest&&<button className="tf-button" onClick={()=>navigate(followupHref('nutrition',latestRequest))}>فتح متابعة الطلب</button>}</div>
               </div>
             )}
           </section>
@@ -488,8 +430,10 @@ export default function NutritionPage() {
 
 
       <style>{`
-        .nutrition-page,.nutrition-page *{box-sizing:border-box}
-        .nutrition-page{min-height:100vh;overflow-x:hidden;background:#f4f9fc;color:#073b72;font-family:Tahoma,Arial,sans-serif}
+        @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;600;700;800;900&display=swap');
+
+        .nutrition-page,.nutrition-page *{box-sizing:border-box;font-family:'Tajawal',Tahoma,Arial,sans-serif}
+        .nutrition-page{min-height:100vh;overflow-x:hidden;background:#f4f9fc;color:#073b72;font-family:'Tajawal',Tahoma,Arial,sans-serif}
         .nutrition-page button,.nutrition-page select,.nutrition-page textarea{font:inherit}
         .nutrition-page button{cursor:pointer}
         .nutrition-container{width:min(calc(100% - 28px),1120px);margin:0 auto;padding:24px 0 52px}
@@ -723,6 +667,177 @@ export default function NutritionPage() {
         }
         @media(max-width:360px){.nutrition-report-grid{grid-template-columns:1fr}}
 
+
+        /* ===== بطاقتا التغذية المختصرتان ===== */
+        .nutrition-card-compact{
+          min-height:190px;
+          align-items:center;
+          justify-content:flex-start;
+          padding:22px 18px 18px;
+          text-align:center;
+        }
+        .nutrition-card-compact .nutrition-card-icon{
+          width:58px;
+          height:58px;
+          flex-basis:58px;
+          border-radius:18px;
+          box-shadow:0 10px 24px rgba(4,86,143,.12);
+        }
+        .nutrition-card-compact .nutrition-card-icon svg{
+          width:29px;
+          height:29px;
+        }
+        .nutrition-card-compact h2{
+          width:100%;
+          margin:14px 0 0;
+          font-size:18px;
+          line-height:1.45;
+        }
+        .nutrition-card-compact .nutrition-main-btn{
+          min-height:42px;
+          margin-top:auto;
+          border-radius:12px;
+          font-size:10px;
+        }
+
+        @media(max-width:620px){
+          .nutrition-card-compact{
+            min-height:150px;
+            padding:14px 8px 9px;
+            border-radius:15px;
+          }
+          .nutrition-card-compact .nutrition-card-icon{
+            width:42px;
+            height:42px;
+            flex-basis:42px;
+            border-radius:12px;
+          }
+          .nutrition-card-compact .nutrition-card-icon svg{
+            width:22px;
+            height:22px;
+          }
+          .nutrition-card-compact h2{
+            margin-top:9px;
+            font-size:11.5px;
+            line-height:1.45;
+          }
+          .nutrition-card-compact .nutrition-main-btn{
+            min-height:36px;
+            margin-top:auto;
+            padding:5px 5px;
+            font-size:7.7px;
+            border-radius:9px;
+          }
+          .nutrition-card-compact .nutrition-main-btn svg{
+            width:14px;
+            height:14px;
+          }
+        }
+
+        @media(max-width:360px){
+          .nutrition-card-compact{
+            min-height:140px;
+            padding:12px 6px 8px;
+          }
+          .nutrition-card-compact .nutrition-card-icon{
+            width:38px;
+            height:38px;
+            flex-basis:38px;
+          }
+          .nutrition-card-compact .nutrition-card-icon svg{
+            width:20px;
+            height:20px;
+          }
+          .nutrition-card-compact h2{
+            font-size:10.5px;
+          }
+          .nutrition-card-compact .nutrition-main-btn{
+            min-height:34px;
+            font-size:7px;
+          }
+        }
+
+        /* ===== خطوات التغذية الثلاث: بطاقات صغيرة في صف واحد ===== */
+        .steps-grid{
+          grid-template-columns:repeat(3,minmax(0,1fr))!important;
+          gap:8px;
+          align-items:stretch;
+        }
+        .steps-grid div{
+          min-width:0;
+          min-height:82px;
+          display:flex;
+          flex-direction:column;
+          align-items:center;
+          justify-content:center;
+          padding:9px 7px;
+          border-radius:13px;
+          text-align:center;
+          box-shadow:0 7px 18px rgba(4,77,132,.04);
+        }
+        .steps-grid strong{
+          margin:0;
+          font-size:17px;
+          line-height:1;
+        }
+        .steps-grid span{
+          margin-top:7px;
+          font-size:8px;
+          line-height:1.45;
+          text-align:center;
+        }
+
+        @media(max-width:620px){
+          .nutrition-steps{
+            padding:13px 11px;
+            gap:12px;
+          }
+          .steps-grid{
+            grid-template-columns:repeat(3,minmax(0,1fr))!important;
+            gap:5px!important;
+          }
+          .steps-grid div{
+            min-height:70px!important;
+            padding:7px 3px!important;
+            border-radius:11px!important;
+            text-align:center!important;
+          }
+          .steps-grid strong{
+            font-size:14px!important;
+          }
+          .steps-grid span{
+            margin-top:5px!important;
+            font-size:6.8px!important;
+            line-height:1.4!important;
+            overflow-wrap:anywhere;
+          }
+        }
+
+        @media(max-width:360px){
+          .steps-grid{
+            grid-template-columns:repeat(3,minmax(0,1fr))!important;
+            gap:4px!important;
+          }
+          .steps-grid div{
+            min-height:64px!important;
+            padding:6px 2px!important;
+            text-align:center!important;
+          }
+          .steps-grid strong{
+            font-size:13px!important;
+          }
+          .steps-grid span{
+            font-size:6.2px!important;
+          }
+        }
+
+        /* البطاقة الثالثة فقط، دون تغيير تنسيق البطاقتين الأصليتين */
+        .nutrition-choices-with-workouts{grid-template-columns:repeat(3,minmax(0,1fr))}
+        .nutrition-card-icon.workout,.nutrition-main-btn.workout{background:linear-gradient(145deg,#075dab,#0aa9ba)}
+        @media(max-width:620px){
+          .nutrition-choices-with-workouts{grid-template-columns:repeat(2,minmax(0,1fr))}
+          .nutrition-choices-with-workouts .nutrition-card-workouts{grid-column:1/-1}
+        }
         @media(prefers-reduced-motion:reduce){.nutrition-page *{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
       `}</style>
       </main>

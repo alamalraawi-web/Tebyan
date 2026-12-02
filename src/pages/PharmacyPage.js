@@ -1,6 +1,11 @@
+import FollowupPreview from '../followup/FollowupPreview.js';
+import { uploadRequestFile, result } from '../followup/api.js';
+import { announceRefresh, followupHref, friendlyError } from '../followup/model.js';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import TibyanHeader from "../components/TibyanHeader";
+import { supabase } from "../lib/supabaseClient";
+import { getCurrentUser } from "../auth/authStore";
 
 function IconBase({ children, ...props }) {
   return (
@@ -345,30 +350,53 @@ function ClockIcon(props) {
   );
 }
 
-const pharmacies = [
-  { name: "صيدلية الشفاء", distance: "1.2 كم", stock: "متوفر", eta: "20 دقيقة" },
-  { name: "صيدلية النور", distance: "2.8 كم", stock: "كمية محدودة", eta: "35 دقيقة" },
-  { name: "صيدلية الحياة", distance: "4.1 كم", stock: "متوفر", eta: "45 دقيقة" },
-];
+const PATIENT_ORDER_STATUS = {
+  new: "جديد", reviewing: "قيد المراجعة", confirmed: "تم التأكيد", preparing: "قيد التجهيز",
+  ready: "جاهز", delivering: "في الطريق", completed: "مكتمل", cancelled: "ملغي",
+};
+const PATIENT_CONSULT_STATUS = {
+  new: "جديدة", waiting: "بانتظار الرد", in_progress: "قيد المتابعة", completed: "مكتملة", transferred: "محولة", cancelled: "ملغاة",
+};
+function patientFormatDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("ar-SA", { dateStyle: "medium", timeStyle: "short" });
+}
 
 export default function PharmacyPage() {
   const navigate = useNavigate();
   const [panel, setPanel] = useState(null);
+  const [medicineFile, setMedicineFile] = useState(null);
+  const [reviewPharmacyId, setReviewPharmacyId] = useState('');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [lastSubmission, setLastSubmission] = useState(null);
+  const submission = useRef(null);
+  const saveLock = useRef(false);
   const [medicineImage, setMedicineImage] = useState("");
   const [reportName, setReportName] = useState("");
   const [medicineName, setMedicineName] = useState("");
   const [question, setQuestion] = useState("");
   const [searched, setSearched] = useState(false);
   const [deliveryMode, setDeliveryMode] = useState("pickup");
-  const [paymentMode, setPaymentMode] = useState("wallet");
+  const [paymentMode, setPaymentMode] = useState("cash");
   const [confirmed, setConfirmed] = useState(false);
   const [selectedPharmacy, setSelectedPharmacy] = useState(null);
+  const [pharmacyResults, setPharmacyResults] = useState([]);
+  const [directory, setDirectory] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [panelError, setPanelError] = useState("");
+  const [reportFile, setReportFile] = useState(null);
+  const [medicineImageName, setMedicineImageName] = useState("");
+  const [patientHistory, setPatientHistory] = useState({ orders: [], consultations: [] });
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
 
   const imageInputRef = useRef(null);
   const reportInputRef = useRef(null);
   const chosenPharmacy = useMemo(
-    () => pharmacies[selectedPharmacy ?? 0],
-    [selectedPharmacy],
+    () => selectedPharmacy === null ? null : pharmacyResults[selectedPharmacy] || null,
+    [pharmacyResults, selectedPharmacy],
   );
 
   const workflowSteps = useMemo(() => [
@@ -389,19 +417,25 @@ export default function PharmacyPage() {
 
     const reader = new FileReader();
     reader.onload = () => setMedicineImage(String(reader.result));
+    setMedicineImageName(file.name);
+    setMedicineFile(file);
     reader.readAsDataURL(file);
   }
 
   function handleReport(event) {
     const file = event.target.files?.[0];
-    if (file) setReportName(file.name);
+    if (file) { setReportName(file.name); setReportFile(file); }
   }
 
   function closePanel() {
+    if(saveLock.current) return;
+    if(confirmed) {setMedicineFile(null);setMedicineImage('');setReportFile(null);setReportName('');setQuestion('');setMedicineName('');}
+    submission.current=null;setLastSubmission(null);
     setPanel(null);
     setSearched(false);
     setConfirmed(false);
     setSelectedPharmacy(null);
+    setPanelError("");
   }
 
   useEffect(() => {
@@ -420,13 +454,128 @@ export default function PharmacyPage() {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [panel]);
+  }, [panel, confirmed]);
+
+  useEffect(() => {
+    let active = true;
+    supabase.from('pharmacy_directory').select('*').order('rating', { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) { console.error('تعذر تحميل الصيدليات:', error); return; }
+        setDirectory(data || []);
+      });
+    return () => { active = false; };
+  }, []);
+
+  function prepareAttempt(kind, fields) {
+    const fingerprint = JSON.stringify([getCurrentUser()?.id,kind,fields,medicineFile?.name,medicineFile?.size,medicineFile?.lastModified,reportFile?.name,reportFile?.size,reportFile?.lastModified]);
+    if(!submission.current || submission.current.fingerprint !== fingerprint) submission.current={id:crypto.randomUUID(),fingerprint,files:null};
+    return submission.current;
+  }
+  async function filesFor(attempt) {
+    if(attempt.files) return attempt.files;
+    const image=await uploadRequestFile(medicineFile,attempt.id,'medicine');
+    const report=await uploadRequestFile(reportFile,attempt.id,'report');
+    attempt.files={image,report};return attempt.files;
+  }
+  async function submitReview() {
+    if(saveLock.current || confirmed) return;
+    if(!reviewPharmacyId) {setPanelError('اختر الصيدلية التي ستراجع الصورة أو التقرير.');return;}
+    if(!medicineFile&&!reportFile&&!medicineName.trim()&&!question.trim()) {setPanelError('أضف الصورة أو التقرير أو السؤال أولاً.');return;}
+    saveLock.current=true;setSaving(true);setPanelError('');
+    try {
+      const attempt=prepareAttempt('search',[reviewPharmacyId,medicineName,question]);
+      const files=await filesFor(attempt);
+      const row=await result(supabase.rpc('tibyan_create_review_request',{
+        p_request_id:attempt.id,p_pharmacy_id:reviewPharmacyId,p_medicine:medicineName.trim(),p_question:question.trim(),
+        p_image_path:files.image,p_report_path:files.report,p_report_name:reportName||null,
+      }));
+      setLastSubmission({kind:'search',id:row.id});setConfirmed(true);announceRefresh();
+    }catch(e){setPanelError(friendlyError(e));}finally{saveLock.current=false;setSaving(false);}
+  }
+  function sendAiQuestion() {
+    navigate('/main/specialist-ai/pharmacy', { state: { initialDraft: question.trim() || medicineName.trim() } });
+  }
+  async function requestHumanConsultation() {
+    if(saveLock.current || confirmed)return;
+    const user=getCurrentUser(),target=chosenPharmacy;
+    if(!user?.id) {setPanelError('انتهت الجلسة. سجّل الدخول من جديد.');return;}
+    if(!target?.pharmacy_id) {setPanelError('اختر الصيدلية أولاً.');return;}
+    saveLock.current=true;setSaving(true);setPanelError('');
+    try {
+      const attempt=prepareAttempt('consultation',[target.pharmacy_id,question]);
+      let row=await result(supabase.from('consultations').select('id').eq('id',attempt.id).maybeSingle());
+      if(!row) row=await result(supabase.from('consultations').insert({
+        id:attempt.id,patient_user_id:user.id,patient_name:user.fullName||'مريض',patient_phone:user.phone||null,
+        provider_type:'pharmacy',pharmacy_id:target.pharmacy_id,topic:'استشارة صيدلانية',question:question.trim()||'طلب استشارة صيدلانية',
+        allergies:user.allergies||null,chronic_conditions:user.chronicConditions||null,current_medications:user.currentMedications||null,
+        status:'new',priority:'normal',channel:'chat',metadata:{source:'patient_pharmacy_page'},
+      }).select('id').single());
+      setLastSubmission({kind:'consultation',id:row.id});setConfirmed(true);announceRefresh();
+    }catch(e){setPanelError(friendlyError(e));}finally{saveLock.current=false;setSaving(false);}
+  }
+
+  async function searchMedicineAvailability() {
+    const term = medicineName.trim();
+    if (!term) { setPanelError('اكتب اسم الدواء أولاً.'); return; }
+    setSearching(true); setPanelError(''); setSelectedPharmacy(null);
+    try {
+      const { data: stock, error } = await supabase.from('pharmacy_stock_public').select('*').ilike('name', `%${term}%`).neq('status', 'expired').order('quantity', { ascending: false });
+      if (error) throw error;
+      const rows = stock || [];
+      const ids = [...new Set(rows.map((row) => row.pharmacy_id))];
+      let dirs = [];
+      if (ids.length) {
+        const result = await supabase.from('pharmacy_directory').select('*').in('pharmacy_id', ids);
+        if (result.error) throw result.error;
+        dirs = result.data || [];
+      }
+      const dirMap = new Map(dirs.map((row) => [row.pharmacy_id, row]));
+      const best = new Map();
+      rows.forEach((row) => {
+        const current = best.get(row.pharmacy_id);
+        if (!current || Number(row.quantity || 0) > Number(current.quantity || 0)) best.set(row.pharmacy_id, row);
+      });
+      const mapped = [...best.values()].map((stockRow) => {
+        const ph = dirMap.get(stockRow.pharmacy_id) || {};
+        return {
+          pharmacy_id: stockRow.pharmacy_id, name: ph.name || 'صيدلية', city: ph.city || '', address: ph.address || '',
+          stock: stockRow.status === 'out' ? 'غير متوفر' : stockRow.status === 'low' ? 'كمية محدودة' : 'متوفر',
+          quantity: Number(stockRow.quantity || 0), salePrice: Number(stockRow.sale_price || 0), inventoryId: stockRow.inventory_id,
+          medicineId: stockRow.medicine_id, medicineName: stockRow.name, concentration: stockRow.concentration || '', prescriptionRequired: Boolean(stockRow.prescription_required),
+          deliveryEnabled: ph.delivery_enabled, pickupEnabled: ph.pickup_enabled, deliveryFee: Number(ph.delivery_fee || 0), preparationMinutes: ph.preparation_minutes,
+          rating: Number(ph.rating || 0),
+        };
+      });
+      setPharmacyResults(mapped); setSearched(true);
+      // Catalog searches are not pending review requests; only an explicit submission creates a request.
+    } catch (error) { console.error(error); setPanelError('تعذر البحث عن الدواء الآن.'); }
+    finally { setSearching(false); }
+  }
+
+  async function confirmMedicineOrder() {
+    if(saveLock.current || confirmed)return;
+    const selected=chosenPharmacy;
+    if(!selected?.inventoryId) {setPanelError('اختر دواءً وصيدلية من نتائج البحث.');return;}
+    if(selected.quantity<=0) {setPanelError('الدواء غير متوفر.');return;}
+    if(deliveryMode==='delivery'&&!deliveryAddress.trim()) {setPanelError('اكتب عنوان التوصيل.');return;}
+    saveLock.current=true;setSaving(true);setPanelError('');
+    try {
+      const attempt=prepareAttempt('order',[selected.inventoryId,deliveryMode,paymentMode,deliveryAddress,question]);
+      const files=await filesFor(attempt);
+      const row=await result(supabase.rpc('tibyan_place_order',{
+        p_request_id:attempt.id,p_inventory_id:selected.inventoryId,p_fulfillment:deliveryMode,
+        p_payment:paymentMode==='bank'?'transfer':paymentMode,p_note:question.trim()||null,p_address:deliveryAddress.trim()||null,
+        p_image_path:files.image,p_report_path:files.report,p_report_name:reportName||null,
+      }));
+      setLastSubmission({kind:'order',id:row.id});setConfirmed(true);announceRefresh();
+    }catch(e){setPanelError(friendlyError(e));}finally{saveLock.current=false;setSaving(false);}
+  }
 
   const features = [
     {
       title: "الدكتور الصيدلي الذكي",
       tag: "TIBYAN PHARMA AI",
-      desc: "محادثة منظمة تفهم اسم الدواء، العمر، الحساسية، الحالة الصحية والأدوية الحالية.",
       Icon: DoctorIcon,
       action: "بدء المحادثة",
       panel: "ai",
@@ -434,7 +583,6 @@ export default function PharmacyPage() {
     {
       title: "الصيدلي الاستشاري",
       tag: "مراجعة بشرية",
-      desc: "استشارة بشرية للحالات المعقدة والتداخلات الدوائية التي تحتاج مختصًا.",
       Icon: HumanIcon,
       action: "طلب استشارة",
       panel: "human",
@@ -442,7 +590,6 @@ export default function PharmacyPage() {
     {
       title: "البحث الذكي عن الدواء",
       tag: "شبكة الصيدليات",
-      desc: "ارفع صورة الدواء أو التقرير، ثم اعرض التوفر والمسافة ووقت الوصول.",
       Icon: RadarIcon,
       action: "بدء البحث",
       panel: "scan",
@@ -469,7 +616,7 @@ export default function PharmacyPage() {
             </p>
 
             <div className="ph-hero-actions">
-              <button type="button" className="primary" onClick={() => setPanel("ai")}>
+              <button type="button" className="primary" onClick={sendAiQuestion}>
                 <DoctorIcon />
                 <span>ابدأ مع الدكتور الذكي</span>
               </button>
@@ -479,12 +626,7 @@ export default function PharmacyPage() {
               </button>
             </div>
 
-            <div className="ph-warning">
-              <ShieldIcon />
-              <p>
-                المنصة تقدم معلومات دوائية وإرشادًا أوليًا ولا تستبدل الطبيب أو الصيدلي، ولا تغيّر الجرعات أو الوصفات دون مراجعة مختص.
-              </p>
-            </div>
+            
           </div>
 
           <div className="ph-visual" aria-hidden="true">
@@ -516,19 +658,6 @@ export default function PharmacyPage() {
           </div>
         </section>
 
-        <section className="ph-stats" aria-label="مزايا الصيدلية الذكية">
-          {[
-            [RadarIcon, "بحث أسرع", "وصول فوري لأقرب صيدلية"],
-            [ShieldIcon, "أمان أعلى", "تنبيهات للتداخلات والمخاطر"],
-            [BellIcon, "تذكير ذكي", "متابعة مواعيد الجرعات"],
-            [HumanIcon, "دعم بشري", "تصعيد مباشر لمختص عند الحاجة"],
-          ].map(([Icon, title, desc], index) => (
-            <article key={title} style={{ "--stat-index": index }}>
-              <span className="ph-stat-icon"><Icon /></span>
-              <div><b>{title}</b><small>{desc}</small></div>
-            </article>
-          ))}
-        </section>
 
         <section className="ph-features-section" aria-labelledby="ph-services-title">
           <div className="ph-section-heading">
@@ -540,15 +669,14 @@ export default function PharmacyPage() {
           </div>
 
           <div className="ph-features">
-            {features.map(({ title, tag, desc, Icon, action, panel: itemPanel }, index) => (
+            {features.map(({ title, tag, Icon, action, panel: itemPanel }, index) => (
               <article className="ph-card" key={title} style={{ "--card-index": index }}>
                 <div className="ph-card-top">
                   <span className="ph-feature-icon"><Icon /></span>
                   <small>{tag}</small>
                 </div>
                 <h2>{title}</h2>
-                <p>{desc}</p>
-                <button type="button" onClick={() => setPanel(itemPanel)}>
+                <button type="button" onClick={() => itemPanel === "ai" ? sendAiQuestion() : setPanel(itemPanel)}>
                   <span>{action}</span>
                   <ArrowIcon />
                 </button>
@@ -578,6 +706,8 @@ export default function PharmacyPage() {
           </article>
         </section>
 
+        <FollowupPreview kinds={['order','search','consultation','conversation','prescription']} pharmacyOnly title="طلباتي وردود الصيدلية" />
+
         <section className="ph-smart-section" aria-label="الأمان والخصوصية">
           <article className="ph-smart-main">
             <div className="ph-smart-head">
@@ -593,7 +723,7 @@ export default function PharmacyPage() {
               <span><CheckIcon />مراجعة ملاءمة العمر</span>
               <span><CheckIcon />تنبيه تكرار المادة الفعالة</span>
             </div>
-            <button type="button" onClick={() => setPanel("ai")}><ShieldIcon />ابدأ فحص الأمان</button>
+            <button type="button" onClick={sendAiQuestion}><ShieldIcon />ابدأ فحص الأمان</button>
           </article>
 
           <article className="ph-trust-card">
@@ -671,6 +801,7 @@ export default function PharmacyPage() {
             </aside>
 
             <div className="ph-dialog-content">
+              <fieldset disabled={saving || confirmed} style={{border:0,padding:0,margin:0,minWidth:0}}>
               {panel === "ai" && (
                 <>
                   <h3>ابدأ الحديث عن الدواء</h3>
@@ -685,23 +816,29 @@ export default function PharmacyPage() {
                     onChange={(event) => setQuestion(event.target.value)}
                     placeholder="مثال: لدي دواء لا أعرف استخدامه..."
                   />
-                  <button className="ph-main-btn" type="button" onClick={() => setConfirmed(true)}>
-                    إرسال السؤال
+                  <button className="ph-main-btn" type="button" onClick={sendAiQuestion} disabled={saving}>
+                    {saving ? "جارٍ الحفظ..." : "إرسال السؤال"}
                   </button>
                 </>
               )}
 
               {panel === "human" && (
                 <>
-                  <h3>اختر موعد الاستشارة</h3>
-                  <div className="ph-times">
-                    {["اليوم 05:30 مساءً", "اليوم 08:00 مساءً", "غدًا 11:00 صباحًا", "غدًا 06:30 مساءً"].map((time) => (
-                      <button key={time} type="button" onClick={() => setConfirmed(true)}>
-                        <ClockIcon />
-                        <span>{time}</span>
+                  <h3>اختر الصيدلية وأرسل طلب الاستشارة</h3>
+                  <label htmlFor="pharmacy-human-question">سؤالك <small>اختياري</small></label>
+                  <textarea id="pharmacy-human-question" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="اكتب سؤالك للصيدلي..." />
+                  <div className="ph-results" aria-live="polite">
+                    {directory.map((item, index) => (
+                      <button type="button" className={selectedPharmacy === index ? "selected" : ""} key={item.pharmacy_id} onClick={() => { setPharmacyResults(directory); setSelectedPharmacy(index); }}>
+                        <div><strong>{item.name}</strong><small>{[item.city, item.address].filter(Boolean).join(' • ') || 'العنوان غير محدد'}</small></div>
+                        <span>{item.is_open ? 'مفتوحة' : 'مغلقة'}</span>
                       </button>
                     ))}
                   </div>
+                  {!directory.length && <p className="ph-file">لا توجد صيدليات متاحة في قاعدة البيانات حاليًا.</p>}
+                  <button className="ph-main-btn" type="button" onClick={requestHumanConsultation} disabled={saving || !chosenPharmacy}>
+                    {saving ? 'جارٍ إرسال الطلب...' : 'إرسال طلب الاستشارة'}
+                  </button>
                 </>
               )}
 
@@ -733,28 +870,41 @@ export default function PharmacyPage() {
                   <input ref={imageInputRef} type="file" accept="image/*" hidden onChange={handleImage} />
                   <input ref={reportInputRef} type="file" accept=".pdf,image/*" hidden onChange={handleReport} />
 
-                  <button className="ph-main-btn" type="button" onClick={() => setSearched(true)}>
-                    البحث داخل شبكة الصيدليات
+                  <section className="tf-panel" style={{margin:'14px 0'}}>
+                    <h3>إرسال الصورة أو التقرير للمراجعة</h3>
+                    <p className="tf-muted">المراجعة تتم بواسطة الصيدلية المختارة، وليست نتيجة تعرف آلي على الصورة.</p>
+                    <label htmlFor="review-pharmacy">الصيدلية المستلمة</label>
+                    <select id="review-pharmacy" className="tf-select" value={reviewPharmacyId} onChange={e=>setReviewPharmacyId(e.target.value)}>
+                      <option value="">اختر الصيدلية</option>{directory.map(ph=><option key={ph.pharmacy_id} value={ph.pharmacy_id}>{ph.name}</option>)}
+                    </select>
+                    <label htmlFor="review-question">السؤال أو الملاحظات</label>
+                    <textarea id="review-question" maxLength={5000} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="اكتب ما تريد أن تراجعه الصيدلية…"/>
+                    <button className="ph-main-btn green" type="button" onClick={submitReview} disabled={saving||!reviewPharmacyId}>إرسال للمراجعة والمتابعة</button>
+                  </section>
+
+                  <button className="ph-main-btn" type="button" onClick={searchMedicineAvailability} disabled={searching}>
+                    {searching ? "جارٍ البحث..." : "البحث داخل شبكة الصيدليات"}
                   </button>
                 </>
               )}
 
               {(panel === "scan" || panel === "order") && searched && (
                 <>
-                  <h3>الصيدليات الأقرب</h3>
+                  <h3>الصيدليات التي يتوفر لديها الدواء</h3>
                   <div className="ph-results" aria-live="polite">
-                    {pharmacies.map((item, index) => (
+                    {pharmacyResults.map((item, index) => (
                       <button
                         type="button"
                         className={selectedPharmacy === index ? "selected" : ""}
                         key={item.name}
                         onClick={() => setSelectedPharmacy(index)}
                       >
-                        <div><strong>{item.name}</strong><small>{item.distance} • {item.eta}</small></div>
+                        <div><strong>{item.name}</strong><small>{[item.city, item.address, item.preparationMinutes ? `تجهيز ${item.preparationMinutes} د` : ""].filter(Boolean).join(" • ")}</small></div>
                         <span>{item.stock}</span>
                       </button>
                     ))}
                   </div>
+                  {!pharmacyResults.length && <p className="ph-file">لا يوجد مخزون مطابق في الصيدليات المسجلة حاليًا.</p>}
 
                   <div className="ph-choice-grid">
                     <button
@@ -775,6 +925,8 @@ export default function PharmacyPage() {
                     </button>
                   </div>
 
+                  {deliveryMode==='delivery' && <><label htmlFor="order-address">عنوان التوصيل</label><textarea id="order-address" value={deliveryAddress} maxLength={1000} onChange={e=>setDeliveryAddress(e.target.value)} placeholder="المدينة، الحي، الشارع وأقرب علامة"/></>}
+                  <p className="tf-muted">اختيار طريقة الدفع لا ينفذ دفعًا إلكترونيًا. المبلغ النهائي والحالة يظهران في متابعة الطلب.</p>
                   <div className="ph-payments" aria-label="طرق الدفع">
                     {[
                       ["wallet", "محفظة إلكترونية"],
@@ -793,19 +945,22 @@ export default function PharmacyPage() {
                   </div>
 
                   <div className="ph-summary">
-                    {chosenPharmacy.name} — {deliveryMode === "pickup" ? "استلام شخصي" : "توصيل"} — {paymentMode === "wallet" ? "محفظة إلكترونية" : paymentMode === "bank" ? "حساب بنكي" : "عند الاستلام"}
+                    {chosenPharmacy ? `${chosenPharmacy.name} — ${deliveryMode === "pickup" ? "استلام شخصي" : "توصيل"} — ${paymentMode === "wallet" ? "محفظة إلكترونية" : paymentMode === "bank" ? "حساب بنكي" : "عند الاستلام"} — ${Number(chosenPharmacy.salePrice || 0)} ر.س` : "اختر صيدلية لإكمال الطلب"}
                   </div>
 
-                  <button className="ph-main-btn green" type="button" onClick={() => setConfirmed(true)}>
-                    تأكيد الطلب
+                  <button className="ph-main-btn green" type="button" onClick={confirmMedicineOrder} disabled={saving || !chosenPharmacy}>
+                    {saving ? "جارٍ حفظ الطلب..." : "تأكيد الطلب"}
                   </button>
                 </>
               )}
 
+              </fieldset>
+              {panelError && <div className="ph-file" role="alert">{panelError}</div>}
+
               {confirmed && (
                 <div className="ph-success" role="status" aria-live="polite">
                   <CheckIcon />
-                  <p>تم تسجيل طلبك بنجاح.</p>
+                  <div><p>تم حفظ طلبك. الرد والحالة سيظهران في المتابعة والإشعارات.</p>{lastSubmission && <button className="ph-main-btn" type="button" onClick={() => navigate(followupHref(lastSubmission.kind,lastSubmission.id))}>فتح متابعة هذا الطلب</button>}</div>
                 </div>
               )}
             </div>
@@ -843,6 +998,8 @@ export default function PharmacyPage() {
           -webkit-font-smoothing: antialiased;
           text-rendering: optimizeLegibility;
         }
+
+        .ph-patient-history{margin:24px 0;padding:22px;border:1px solid rgba(7,91,145,.11);border-radius:26px;background:rgba(255,255,255,.9);box-shadow:0 18px 55px rgba(17,76,111,.07);position:relative;z-index:1}.ph-history-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:16px}.ph-history-heading small{color:#0b9fa7;font-weight:900}.ph-history-heading h2{margin:4px 0 3px;color:#123f61;font-size:24px}.ph-history-heading p{margin:0;color:#6c8799;font-size:12px}.ph-history-heading>button{border:0;border-radius:13px;background:#0b789b;color:#fff;padding:10px 15px;font-weight:900;white-space:nowrap}.ph-history-heading>button:disabled{opacity:.6}.ph-history-error{padding:11px 13px;border-radius:13px;background:#fff0f0;color:#a83c3c;margin-bottom:12px}.ph-history-empty{padding:26px;text-align:center;border:1px dashed #cbdde7;border-radius:18px;color:#748c9c}.ph-history-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}.ph-history-card{border:1px solid #dfeaf0;border-radius:20px;background:linear-gradient(180deg,#fff,#fbfdfe);padding:15px;min-width:0}.ph-history-card>header{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.ph-history-card>header small{color:#7e93a0}.ph-history-card h3{margin:3px 0;color:#164b6d;font-size:17px}.ph-history-card>header p{margin:0;color:#879aa5;font-size:10px}.ph-history-card>header>span{padding:7px 9px;border-radius:999px;background:#eaf4ff;color:#176ca9;font-size:10px;font-weight:900}.ph-history-card>header>span.status-completed{background:#e9f8f0;color:#178152}.ph-history-card>header>span.status-cancelled{background:#fff0f0;color:#b04444}.ph-history-card>header>span.status-new,.ph-history-card>header>span.status-waiting{background:#fff6e5;color:#94670f}.ph-history-card>header>span.status-in_progress,.ph-history-card>header>span.status-preparing,.ph-history-card>header>span.status-delivering{background:#edf4ff;color:#315fa1}.ph-history-meta{display:flex;gap:7px;flex-wrap:wrap;margin:11px 0}.ph-history-meta span{background:#f0f6f9;border-radius:999px;padding:6px 9px;color:#5f7c8e;font-size:10px}.ph-history-medicines{display:grid;gap:5px}.ph-history-medicines span{padding:8px 10px;border-radius:11px;background:#f8fbfc;color:#315269;font-size:11px}.ph-history-step{margin-top:10px;padding:10px;border-radius:13px;background:#effbf6;display:grid;gap:2px}.ph-history-step b{font-size:10px;color:#24825b}.ph-history-step span{color:#355f4c;font-size:12px}.ph-history-step small{color:#83968d;font-size:9px}.ph-history-replies{margin-top:12px;border-top:1px solid #edf2f5;padding-top:10px}.ph-history-replies>b{display:block;color:#174d6f;font-size:12px;margin-bottom:7px}.ph-history-replies>div{padding:9px 10px;border-radius:12px;background:#edf8ff;margin-top:6px}.ph-history-replies small{display:block;color:#738a99;font-size:9px}.ph-history-replies p{margin:3px 0 0;color:#294b61;font-size:11px;line-height:1.65}.ph-no-reply{padding:9px 10px!important;border-radius:12px;background:#fff8e8!important;color:#86651d!important}.ph-history-question{margin-top:11px;padding:10px;border-radius:13px;background:#f7fafc}.ph-history-question b{color:#154a6c}.ph-history-question p{margin:5px 0 0;color:#607c8d;font-size:11px}@media(max-width:780px){.ph-history-grid{grid-template-columns:1fr}.ph-history-heading{flex-direction:column}.ph-history-heading>button{width:100%}.ph-patient-history{padding:14px;border-radius:20px}}
 
         .pharmacy-page button,
         .pharmacy-page input,
@@ -4586,6 +4743,130 @@ export default function PharmacyPage() {
 
           .ph-card > button {
             font-size: 6.5px !important;
+          }
+        }
+
+
+        /* ===== بطاقات الخدمات المختصرة: بدون النصوص الوصفية ===== */
+        .ph-card {
+          min-height: 220px !important;
+        }
+
+        @media (max-width: 1040px) {
+          .ph-card,
+          .ph-card:last-child {
+            min-height: 205px !important;
+          }
+        }
+
+        @media (max-width: 640px) {
+          .ph-card,
+          .ph-card:last-child {
+            min-height: 180px !important;
+            padding: 10px 7px !important;
+          }
+
+          .ph-card h2 {
+            min-height: 42px !important;
+            margin-top: 9px !important;
+          }
+
+          .ph-card > button {
+            margin-top: auto !important;
+          }
+        }
+
+        @media (max-width: 390px) {
+          .ph-card,
+          .ph-card:last-child {
+            min-height: 168px !important;
+            padding: 8px 5px !important;
+          }
+
+          .ph-card h2 {
+            min-height: 38px !important;
+          }
+        }
+
+        @media (max-width: 340px) {
+          .ph-card,
+          .ph-card:last-child {
+            min-height: 156px !important;
+            padding: 7px 4px !important;
+          }
+
+          .ph-card h2 {
+            min-height: 35px !important;
+          }
+        }
+
+
+        /* ===== تنبيهات الأمان الأربعة في صف واحد ===== */
+        .ph-smart-points {
+          grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+          gap: 8px !important;
+        }
+
+        .ph-smart-points span {
+          min-width: 0 !important;
+          min-height: 76px !important;
+          display: flex !important;
+          flex-direction: column !important;
+          align-items: center !important;
+          justify-content: center !important;
+          gap: 5px !important;
+          padding: 9px 6px !important;
+          border-radius: 14px !important;
+          text-align: center !important;
+          font-size: 10px !important;
+          line-height: 1.45 !important;
+          overflow-wrap: anywhere !important;
+        }
+
+        .ph-smart-points svg {
+          width: 21px !important;
+          height: 21px !important;
+          flex: 0 0 21px !important;
+        }
+
+        @media (max-width: 640px) {
+          .ph-smart-points {
+            grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+            gap: 5px !important;
+            margin-top: 12px !important;
+          }
+
+          .ph-smart-points span {
+            min-height: 86px !important;
+            gap: 4px !important;
+            padding: 7px 3px !important;
+            border-radius: 12px !important;
+            font-size: 7.4px !important;
+            line-height: 1.4 !important;
+          }
+
+          .ph-smart-points svg {
+            width: 18px !important;
+            height: 18px !important;
+            flex-basis: 18px !important;
+          }
+        }
+
+        @media (max-width: 390px) {
+          .ph-smart-points {
+            gap: 4px !important;
+          }
+
+          .ph-smart-points span {
+            min-height: 82px !important;
+            padding: 6px 2px !important;
+            font-size: 6.8px !important;
+          }
+
+          .ph-smart-points svg {
+            width: 17px !important;
+            height: 17px !important;
+            flex-basis: 17px !important;
           }
         }
 

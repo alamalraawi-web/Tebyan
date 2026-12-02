@@ -1,0 +1,32 @@
+{
+  "source": "LaurianeMD/vit-skin-disease",
+  "revision": "1b4fccab2c8b83bf6964e394c40f0dcdd21b1d1c",
+  "labels": [
+    "Acne",
+    "Actinic Keratosis",
+    "Benign Tumors",
+    "Bullous",
+    "Candidiasis",
+    "Drug Eruption",
+    "Eczema",
+    "Infestations Bites",
+    "Lichen",
+    "Lupus",
+    "Moles",
+    "Psoriasis",
+    "Rosacea",
+    "Seborrh Keratoses",
+    "Skin Cancer",
+    "Sun Sunlight Damage",
+    "Tinea",
+    "Unknown Normal",
+    "Vascular Tumors",
+    "Vasculitis",
+    "Vitiligo",
+    "Warts"
+  ],
+  "sha256": "16bac923d98230828b0ac35398ce9cfaceb6f643c16dd6233d8fbee0488c5c6a",
+  "bytes": 89102093,
+  "format": "onnx-int8",
+  "purpose": "research-only"
+}

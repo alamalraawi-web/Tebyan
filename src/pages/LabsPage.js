@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import TibyanHeader from "../components/TibyanHeader";
+import { useNotifications } from "../followup/Notifications.js";
+import { SKIN_CLASSES } from "../lib/skinDiseases.js";
+import { checkPhotoQuality } from "../lib/imageQuality.js";
+import { analyzeSkinPhoto, cancelSkinAnalysis, skinDemoEnabled } from "../lib/skinAI.js";
 
 const I = ({ children, ...props }) => (
   <svg
@@ -35,7 +40,6 @@ const Home = (props) => <I {...props}><path d="m3 11 9-8 9 8"/><path d="M5 10v10
 const TextSize = (props) => <I {...props}><path d="M4 6h10M9 6v12M6 18h6"/><path d="M15 10h5M17.5 10v8M15.5 18h4"/></I>;
 const Info = (props) => <I {...props}><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></I>;
 const More = (props) => <I {...props}><circle cx="12" cy="5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.2" fill="currentColor" stroke="none"/></I>;
-const Sparkles = (props) => <I {...props}><path d="m12 3 1.2 3.3L16.5 7.5l-3.3 1.2L12 12l-1.2-3.3-3.3-1.2 3.3-1.2L12 3Z"/><path d="m18.5 13 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/><path d="m5 14 .7 1.8 1.8.7-1.8.7L5 19l-.7-1.8-1.8-.7 1.8-.7L5 14Z"/></I>;
 const Chevron = (props) => <I {...props}><path d="m8 10 4 4 4-4"/></I>;
 const Alert = (props) => <I {...props}><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v4M12 17h.01"/></I>;
 const ImageIcon = (props) => <I {...props}><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-5 4 4 2-2 5 5"/></I>;
@@ -43,13 +47,13 @@ const ImageIcon = (props) => <I {...props}><rect x="3" y="4" width="18" height="
 const exams = [
   {
     id: "skin",
-    title: "الفحص الجلدي الشامل",
+    title: "الفحص الجلدي الذكي",
     code: "Skin AI",
     Icon: Skin,
     accent: "#1479d5",
     soft: "#eaf4ff",
-    desc: "فحص بصري شامل لكل ما يتعلق بالجلد، بما في ذلك الحبوب، الجروح، الحروق، التصبغات، البهاق، الطفح، فروة الرأس والأظافر.",
-    cases: ["الحبوب والبثور وآثارها", "الجروح والحروق والقرح", "البهاق والتصبغات والبقع", "الطفح والاحمرار والجفاف", "فروة الرأس والأظافر"],
+    desc: "تجربة بحثية لتصنيف صور الجلد ضمن 22 فئة، وليست خدمة تشخيص طبي.",
+    cases: SKIN_CLASSES.map(item => item.arabic),
     tips: ["استخدم إضاءة طبيعية بدون فلاتر.", "التقط صورة قريبة وأخرى أوسع.", "اجعل المنطقة كاملة وواضحة داخل الإطار."]
   },
   {
@@ -59,7 +63,7 @@ const exams = [
     Icon: Eye,
     accent: "#0798a5",
     soft: "#e8fafb",
-    desc: "تحليل بصري لاحمرار العين والجفن والإفرازات الظاهرة واصفرار البياض والاختلافات بين العينين.",
+    desc: "فحص بصري للعين والجفن لمراجعة التغيّرات الظاهرة من خلال صورة واضحة.",
     cases: ["احمرار العين", "تورم الجفن", "الإفرازات الظاهرة", "اصفرار بياض العين", "الاختلاف بين العينين"],
     tips: ["صوّر العينين معًا ثم كل عين منفردة.", "تجنب الفلاش المباشر والانعكاسات.", "ثبّت الجهاز واجعل العين واضحة."]
   },
@@ -70,7 +74,7 @@ const exams = [
     Icon: Baby,
     accent: "#0b5fa9",
     soft: "#eaf4ff",
-    desc: "مختبر بصري متخصص لمتابعة الحالات الظاهرة لدى الأطفال، مع فحص الجلد والعين والفم والجروح والكدمات والحروق والطفح والحساسية ومقارنة تطور الحالة زمنيًا.",
+    desc: "فحص بصري مخصص للأطفال لمراجعة الحالة الظاهرة ومتابعتها بالصور.",
     cases: [
       "الطفح الجلدي العام", "طفح الحفاض", "الإكزيما وجفاف الجلد", "الحساسية والاحمرار",
       "الحبوب والبثور", "لدغات الحشرات", "الجدري المائي كمؤشرات بصرية", "مرض اليد والقدم والفم كمؤشرات بصرية",
@@ -111,7 +115,25 @@ function formatArabicDate(date = new Date()) {
   }
 }
 
+function SkinResearchResults({ classes }) {
+  if (!Array.isArray(classes) || !classes.length) return null;
+  return <div className="resultItems" style={{marginTop:12}}>
+    <h3 style={{margin:"0 0 8px",color:"var(--title)"}}>أعلى 3 فئات تصنيفية في النموذج</h3>
+    {classes.map(item => <article key={item.id} style={{border:"1px solid #dce9ee",borderRadius:14,padding:12,marginBottom:8,background:"#f7fbfd"}}>
+      <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center",flexWrap:"wrap"}}><b>{item.arabic}</b><small>درجة النموذج: {(item.score*100).toFixed(1)}%</small></div>
+      <small dir="ltr">{item.label}</small><p>{item.description}</p>
+    </article>)}
+    <small>الدرجات مخرجات softmax غير معايرة؛ ليست احتمالات إصابة أو نسب دقة. النموذج يجبر كل صورة على فئة من الفئات المعروفة، حتى إن كانت خارج نطاقه.</small>
+  </div>;
+}
+
 export default function LabsPage() {
+  const { userId } = useNotifications();
+  return <AccountLabsPage key={userId || "signed-out"} userId={userId} />;
+}
+
+function AccountLabsPage({ userId }) {
+  const navigate = useNavigate();
   const [view, setView] = useState("home");
   const [exam, setExam] = useState(exams[0]);
   const [img, setImg] = useState("");
@@ -119,7 +141,10 @@ export default function LabsPage() {
   const [note, setNote] = useState("");
   const [quality, setQuality] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [stage, setStage] = useState("");
+  const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [researchConsent, setResearchConsent] = useState(false);
   const [report, setReport] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [stream, setStream] = useState(null);
@@ -137,7 +162,13 @@ export default function LabsPage() {
   const canvasRef = useRef(null);
   const fileRef = useRef(null);
   const examTitleRef = useRef(null);
-  const analysisTimerRef = useRef(null);
+  const runRef = useRef(0);
+  const busyRef = useRef(false);
+  const invalidateAnalysis = () => {
+    runRef.current += 1;
+    busyRef.current = false;
+    cancelSkinAnalysis();
+  };
 
   const currentStep = useMemo(() => {
     if (report) return 4;
@@ -148,15 +179,33 @@ export default function LabsPage() {
 
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem("tibyan-visual-lab-records");
-      if (saved) setOps(JSON.parse(saved));
+      // تقارير كل مستخدم تبقى في مساحة محلية منفصلة؛ لا نقرأ السجل العام القديم.
+      const saved = userId ? window.localStorage.getItem(`tibyan-visual-lab-records:${userId}`) : null;
+      if (saved) {
+        const records = JSON.parse(saved);
+        if (Array.isArray(records)) setOps(records.filter(item => item && typeof item.id === "string").map(item =>
+          item.modelVersion === "vit-skin-q8-v1" ? item : {
+            ...item, priority: "محاكاة قديمة", confidence: "—", quality: "—", status: "محاكاة قديمة",
+            items: ["هذا التقرير أنشأه الإصدار القديم بمحاكاة ثابتة، وليس تحليلًا حقيقيًا."]
+          }
+        ));
+      }
       setLargeText(window.localStorage.getItem("tibyan-large-text") === "1");
     } catch {
       // يستمر التطبيق بصورة طبيعية إذا كان التخزين المحلي غير متاح.
     } finally {
       setStorageReady(true);
     }
-  }, []);
+  }, [userId]);
+
+  useEffect(() => {
+    if (!storageReady || !userId) return;
+    try {
+      window.localStorage.setItem(`tibyan-visual-lab-records:${userId}`, JSON.stringify(ops));
+    } catch {
+      setError("تعذر حفظ التقارير على هذا الجهاز. قد يكون التخزين ممتلئًا أو غير متاح.");
+    }
+  }, [ops, storageReady, userId]);
 
   useEffect(() => {
     const currentViewport = document.querySelector('meta[name="viewport"]');
@@ -171,15 +220,6 @@ export default function LabsPage() {
   useEffect(() => {
     if (!storageReady) return;
     try {
-      window.localStorage.setItem("tibyan-visual-lab-records", JSON.stringify(ops));
-    } catch {
-      // لا نوقف تجربة المستخدم عند تعذر الحفظ المحلي.
-    }
-  }, [ops, storageReady]);
-
-  useEffect(() => {
-    if (!storageReady) return;
-    try {
       window.localStorage.setItem("tibyan-large-text", largeText ? "1" : "0");
     } catch {
       // لا يلزم إجراء إضافي.
@@ -189,9 +229,10 @@ export default function LabsPage() {
   useEffect(() => {
     return () => {
       stream?.getTracks().forEach((track) => track.stop());
-      if (analysisTimerRef.current) clearInterval(analysisTimerRef.current);
     };
   }, [stream]);
+
+  useEffect(() => () => { runRef.current += 1; cancelSkinAnalysis(); }, []);
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -204,6 +245,11 @@ export default function LabsPage() {
   }, [cameraOpen, selectedReport, stream]);
 
   const goTo = (nextView) => {
+    if (nextView !== "exam") {
+      invalidateAnalysis(); setLoading(false); setChecking(false); setStage("");
+      setImg(""); setName(""); setNote(""); setQuality(null); setReport(null);
+      setTimeline([]); setTimelineEnabled(false); setResearchConsent(false); setError("");
+    }
     setMenuOpen(false);
     setView(nextView);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -216,13 +262,18 @@ export default function LabsPage() {
     setQuality(null);
     setReport(null);
     setLoading(false);
-    setProgress(0);
+    invalidateAnalysis();
+    setStage(""); setError(""); setChecking(false); setResearchConsent(false);
     setTimelineEnabled(false);
     setTimeline([]);
-    if (analysisTimerRef.current) clearInterval(analysisTimerRef.current);
   };
 
   const openExam = (nextExam) => {
+    if (nextExam.id === "eye" || nextExam.id === "children") {
+      navigate(`/main/specialist-ai/${nextExam.id}`);
+      return;
+    }
+    if (nextExam.id !== "skin") return;
     setExam(nextExam);
     resetExam();
     setView("exam");
@@ -231,23 +282,32 @@ export default function LabsPage() {
   };
 
   const useFile = (file) => {
-    if (!file || !file.type?.startsWith("image/")) return;
+    if (!skinDemoEnabled || !file) return;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type) || file.size > 12 * 1024 * 1024) {
+      setError("اختر صورة JPG أو PNG أو WebP بحجم لا يتجاوز 12 ميجابايت."); return;
+    }
+    invalidateAnalysis();
+    const token = runRef.current;
+    setLoading(false); setChecking(false); setStage(""); setError("");
+    setImg(""); setName(""); setQuality(null); setReport(null); setResearchConsent(false);
     const reader = new FileReader();
     reader.onload = () => {
-      setImg(reader.result);
-      setName(file.name || "صورة مرفوعة");
-      setQuality(null);
-      setReport(null);
+      if (token !== runRef.current) return;
+      setImg(reader.result); setName(file.name || "صورة مرفوعة");
     };
+    reader.onerror = () => { if(token === runRef.current) setError("تعذرت قراءة الصورة."); };
     reader.readAsDataURL(file);
   };
 
   const addTimelineFiles = (files) => {
-    [...(files || [])].forEach((file, index) => {
-      if (!file.type?.startsWith("image/")) return;
+    if (!skinDemoEnabled) return;
+    const token=runRef.current;
+    [...(files || [])].slice(0, Math.max(0, 5-timeline.length)).forEach((file, index) => {
+      if (!/^image\/(jpeg|png|webp)$/i.test(file.type) || file.size>12*1024*1024) return;
       const reader = new FileReader();
       reader.onload = () => {
-        setTimeline((items) => [
+        if (token!==runRef.current) return;
+        setTimeline((items) => items.length >= 5 ? items : [
           ...items,
           {
             id: `${Date.now()}-${index}`,
@@ -271,18 +331,21 @@ export default function LabsPage() {
   };
 
   async function openCamera() {
+    if (!skinDemoEnabled) return;
+    const token=runRef.current;
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: "environment" } },
         audio: false
       });
+      if (token!==runRef.current) { mediaStream.getTracks().forEach(track=>track.stop()); return; }
       setStream(mediaStream);
       setCameraOpen(true);
       window.setTimeout(() => {
         if (videoRef.current) videoRef.current.srcObject = mediaStream;
       }, 80);
     } catch {
-      fileRef.current?.click();
+      if(token===runRef.current) fileRef.current?.click();
     }
   }
 
@@ -295,9 +358,10 @@ export default function LabsPage() {
   function capture() {
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!video || !canvas) return;
-    canvas.width = video.videoWidth || 1280;
-    canvas.height = video.videoHeight || 720;
+    if (!video || !canvas || !video.videoWidth || !video.videoHeight) return;
+    invalidateAnalysis(); setLoading(false); setChecking(false); setStage(""); setError(""); setResearchConsent(false);
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
     setImg(canvas.toDataURL("image/jpeg", 0.92));
     setName("صورة من الكاميرا");
@@ -306,55 +370,63 @@ export default function LabsPage() {
     closeCamera();
   }
 
-  function checkQuality() {
-    if (!img) return;
-    setQuality({ score: 92, light: "جيدة", sharp: "واضحة", frame: "مناسب" });
+  async function checkQuality() {
+    if (!img || checking || loading) return;
+    const token = runRef.current;
+    setChecking(true); setError("");
+    try {
+      const result = await checkPhotoQuality(img);
+      if (token !== runRef.current) return;
+      setQuality(result);
+    } catch {
+      if (token === runRef.current) setError("تعذر قراءة الصورة. جرّب صورة JPG أو PNG واضحة.");
+    } finally { if (token === runRef.current) setChecking(false); }
   }
 
-  function analyze() {
-    if (!quality || loading) return;
-    setLoading(true);
-    setProgress(8);
+  async function analyze() {
+    if (exam.id !== "skin" || !skinDemoEnabled || !researchConsent || !quality?.pass || busyRef.current || loading) return;
+    const token = runRef.current;
+    busyRef.current = true;
+    setLoading(true); setError(""); setStage("جاري تجهيز الصورة محليًا…");
+    try {
+      const classes = await analyzeSkinPhoto(img, text => { if (token === runRef.current) setStage(text); });
+      if (token !== runRef.current) return;
+      const result = {
+        id: `TB-${Date.now().toString(36)}`, title: exam.title,
+        modelVersion: "vit-skin-q8-v1", classes,
+        quality: "مقبولة تقنيًا", confidence: "غير معايرة", priority: "نتيجة بحثية فقط",
+        items: [
+          "التصنيفات ناتجة عن نموذج ViT غير معتمد سريريًا؛ لا تحدد المرض أو شدة الحالة.",
+          "النموذج يحلل الصورة فقط. الملاحظات وصور المتابعة لا تدخل في التصنيف.",
+          "لا تعتمد على أي فئة لإثبات مرض أو نفيه، ولا تؤخر طلب الرعاية الطبية بسبب النتيجة."
+        ],
+        note, timelineCount: timelineEnabled ? timeline.length : 0,
+        createdAt: formatArabicDate()
+      };
+      setReport(result);
+    } catch (err) {
+      if (token === runRef.current) setError(err?.message || "تعذر تنفيذ التحليل. لم يتم إنشاء تقرير.");
+    } finally {
+      if (token === runRef.current) { busyRef.current=false; setLoading(false); setStage(""); }
+    }
+  }
 
-    if (analysisTimerRef.current) clearInterval(analysisTimerRef.current);
-    analysisTimerRef.current = window.setInterval(() => {
-      setProgress((previous) => {
-        const next = Math.min(previous + 11, 100);
-        if (next === 100) {
-          clearInterval(analysisTimerRef.current);
-          analysisTimerRef.current = null;
-          window.setTimeout(() => {
-            const id = `TB-${Date.now().toString().slice(-8)}`;
-            const result = {
-              id,
-              title: exam.title,
-              confidence: "87%",
-              quality: "92%",
-              priority: "يحتاج متابعة",
-              items: [
-                "تم رصد مؤشرات بصرية قابلة للمراجعة.",
-                "جودة الصورة مناسبة للتحليل الأولي.",
-                "لا يمكن تأكيد الحالة من الصورة وحدها."
-              ],
-              note,
-              timelineCount: timelineEnabled ? timeline.length : 0,
-              createdAt: formatArabicDate()
-            };
-            setReport(result);
-            setLoading(false);
-            setOps((items) => [
-              {
-                ...result,
-                test: exam.title,
-                status: "تقرير جديد"
-              },
-              ...items
-            ]);
-          }, 260);
-        }
-        return next;
-      });
-    }, 220);
+  function saveReport() {
+    if (!report || ops.some(item => item.id === report.id)) return;
+    if (!userId) {
+      setError("سجّل الدخول أولًا لحفظ التقرير ضمن حسابك.");
+      return;
+    }
+    const next = [{...report, test:report.title, status:"نتيجة بحثية"}, ...ops];
+    setOps(next);
+    setError("");
+  }
+
+  function deleteSavedReport() {
+    if (!selectedReport || !userId) return;
+    const next=ops.filter(item=>item.id!==selectedReport.id);
+    setOps(next);
+    setSelectedReport(null);
   }
 
   const scrollToExams = () => {
@@ -446,10 +518,11 @@ export default function LabsPage() {
                 <div>
                   <span className="sectionKicker">ابدأ من هنا</span>
                   <h2>اختر نوع الفحص</h2>
-                  <p>كل فحص يحتوي على تعليمات مخصصة تساعدك على التقاط صورة أوضح.</p>
+                  <p>اختر الفحص المناسب للحالة وابدأ بصورة واضحة.</p>
                 </div>
               </header>
 
+              {/* بطاقات مختصرة: العنوان وزر البدء فقط */}
               <div className="examCards">
                 {exams.map((item) => {
                   const { Icon } = item;
@@ -460,13 +533,8 @@ export default function LabsPage() {
                         <span className="examCode">{item.code}</span>
                       </div>
                       <h3>{item.title}</h3>
-                      <p>{item.desc}</p>
-                      <div className="examQuickList">
-                        {item.cases.slice(0, 3).map((caseName) => <span key={caseName}><Check />{caseName}</span>)}
-                        {item.cases.length > 3 && <span className="moreCases">+ {item.cases.length - 3} حالات أخرى</span>}
-                      </div>
                       <button onClick={() => openExam(item)}>
-                        ابدأ هذا الفحص <Arrow />
+                        {item.id === "skin" ? "ابدأ الفحص" : "ابدأ المحادثة"} <Arrow />
                       </button>
                     </article>
                   );
@@ -488,13 +556,7 @@ export default function LabsPage() {
               </div>
             </section>
 
-            <section className="safetyBanner">
-              <span className="safetyIcon"><Alert /></span>
-              <div>
-                <h2>متى تحتاج إلى مساعدة طبية مباشرة؟</h2>
-                <p>عند وجود حرارة مرتفعة، صعوبة تنفس، خمول شديد، ألم قوي، نزيف، تورم سريع أو انتشار مفاجئ للحالة، اطلب تقييمًا طبيًا مباشرًا ولا تعتمد على الصورة وحدها.</p>
-              </div>
-            </section>
+            
           </>
         )}
 
@@ -502,7 +564,7 @@ export default function LabsPage() {
           <>
             <div className="pageTools">
               <button className="backButton" onClick={() => goTo("home")}><Arrow /> العودة إلى الفحوصات</button>
-              <span className="saveHint"><Shield /> يتم حفظ التقارير على هذا الجهاز</span>
+              <span className="saveHint"><Shield /> حفظ التقرير اختياري على هذا الجهاز</span>
             </div>
 
             <section className="examHeader" style={{ "--accent": exam.accent, "--soft": exam.soft }}>
@@ -514,6 +576,8 @@ export default function LabsPage() {
               </div>
             </section>
 
+            <div className="resultWarning" role="note"><Alert /> نسخة تعليمية غير معتمدة سريريًا. استخدم صورًا اختبارية غير شخصية فقط، ولا تستخدم النتائج لتشخيص المرضى أو اتخاذ قرار علاجي. لا تُرسل الصورة إلى خادم تحليل.</div>
+            {!skinDemoEnabled && <div className="stageMessage"><Info /><span><b>التحليل البحثي غير مفعّل</b><small>هذه النسخة لا تقدم تشخيصًا. يمكن للمطور تفعيل التجربة في بيئة اختبار خاصة.</small></span></div>}
             <section className="stepper" aria-label="مراحل الفحص">
               {["إضافة الصورة", "المعلومات", "فحص الجودة", "النتيجة"].map((label, index) => {
                 const number = index + 1;
@@ -550,10 +614,10 @@ export default function LabsPage() {
                     <h3>ضع الصورة هنا</h3>
                     <p>أو استخدم أحد الخيارين التاليين</p>
                     <div className="uploadActions">
-                      <button className="primaryButton" onClick={openCamera}><Camera /> التصوير بالكاميرا</button>
-                      <button className="secondaryButton" onClick={() => fileRef.current?.click()}><Upload /> اختيار صورة</button>
+                      <button className="primaryButton" disabled={!skinDemoEnabled} onClick={openCamera}><Camera /> التصوير بالكاميرا</button>
+                      <button className="secondaryButton" disabled={!skinDemoEnabled} onClick={() => fileRef.current?.click()}><Upload /> اختيار صورة</button>
                     </div>
-                    <small>الملفات المقبولة: صور JPG أو PNG أو الصور الملتقطة من الهاتف</small>
+                    <small>الملفات المقبولة: JPG أو PNG أو WebP حتى 12 ميجابايت</small>
                   </div>
                 ) : (
                   <div className="imagePreview">
@@ -568,26 +632,27 @@ export default function LabsPage() {
                     </div>
                   </div>
                 )}
-                <input ref={fileRef} hidden type="file" accept="image/*" onChange={(event) => useFile(event.target.files?.[0])} />
+                <input ref={fileRef} hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {useFile(event.target.files?.[0]);event.target.value="";}} />
 
                 <div className="formSection">
                   <header className="taskHeading smallHeading">
                     <span>2</span>
-                    <div><h2>أضف معلومات تساعد على الفهم</h2><p>هذه الخطوة اختيارية، لكنها تجعل التقرير أكثر تنظيمًا.</p></div>
+                    <div><h2>أضف معلومات تساعد على الفهم</h2><p>هذه الخطوة اختيارية لتنظيم التقرير فقط، ولا تدخل الملاحظات في تحليل النموذج.</p></div>
                   </header>
                   <label className="field">
-                    <span>ملاحظات عن الحالة <em>اختياري</em></span>
+                    <span>ملاحظات اختبارية غير شخصية <em>اختياري</em></span>
                     <textarea
+                      disabled={!skinDemoEnabled}
                       value={note}
                       onChange={(event) => setNote(event.target.value)}
-                      placeholder="مثال: ظهرت الحالة منذ ثلاثة أيام، يوجد ألم خفيف، ولم يتغير حجمها..."
+                      placeholder="ملاحظة عن صورة الاختبار فقط؛ لا تدخل بيانات شخصية أو طبية حقيقية."
                     />
                   </label>
 
                   <div className={`timelineBox ${timelineEnabled ? "open" : ""}`}>
-                    <button className="timelineToggle" onClick={() => setTimelineEnabled((value) => !value)} aria-expanded={timelineEnabled}>
+                    <button className="timelineToggle" disabled={!skinDemoEnabled} onClick={() => setTimelineEnabled((value) => !value)} aria-expanded={timelineEnabled}>
                       <span className="timelineToggleIcon"><Timeline /></span>
-                      <span className="timelineToggleCopy"><b>المتابعة الزمنية للحالة</b><small>أضف صورًا من أيام مختلفة للمقارنة قبل وبعد.</small></span>
+                      <span className="timelineToggleCopy"><b>المتابعة الزمنية للحالة</b><small>أضف صورًا للمراجعة اليدوية أثناء هذه الجلسة؛ لا تُحلل أو تُحفظ تلقائيًا.</small></span>
                       <span className="optionalLabel">{timelineEnabled ? "مفعّلة" : "اختيارية"}</span>
                       <Chevron />
                     </button>
@@ -630,29 +695,36 @@ export default function LabsPage() {
                   {!img && <div className="stageMessage"><Info /><span><b>أضف صورة أولًا</b><small>سيظهر زر فحص الجودة بعد اختيار الصورة.</small></span></div>}
 
                   {img && !quality && (
-                    <button className="widePrimary" onClick={checkQuality}>فحص جودة الصورة <Shield /></button>
+                    <button className="widePrimary" disabled={checking} onClick={checkQuality}>{checking ? "جاري قياس الصورة…" : "فحص جودة الصورة"} <Shield /></button>
                   )}
 
                   {quality && (
                     <div className="qualityCard">
-                      <div className="qualityScore"><strong>{quality.score}%</strong><small>جودة الصورة</small></div>
+                      <div className="qualityScore"><strong>{quality.pass ? "مقبولة" : "أعد التصوير"}</strong><small>فحص تقني تقريبي</small></div>
                       <div className="qualityItems">
-                        <span><small>الإضاءة</small><b><Check />{quality.light}</b></span>
-                        <span><small>الوضوح</small><b><Check />{quality.sharp}</b></span>
-                        <span><small>الإطار</small><b><Check />{quality.frame}</b></span>
+                        <span><small>الإضاءة</small><b>{quality.lightOK ? <Check /> : <Alert />}{quality.light}</b></span>
+                        <span><small>الوضوح</small><b>{quality.sharpOK ? <Check /> : <Alert />}{quality.sharp}</b></span>
+                        <span><small>الأبعاد</small><b>{quality.sizeOK ? <Check /> : <Alert />}{quality.frame}</b></span>
                       </div>
                     </div>
                   )}
 
-                  {quality && !report && !loading && (
-                    <button className="widePrimary" onClick={analyze}>تشغيل التحليل الذكي <Brain /></button>
+                  {quality && !quality.pass && <div className="resultWarning"><Alert /> جرّب صورة أوضح بإضاءة متوازنة ودقة 224 × 224 على الأقل. هذه المقاييس تقريبية وقد ترفض صورًا صالحة.</div>}
+                  {quality?.pass && skinDemoEnabled && !report && !loading && (
+                    <>
+                      <label className="field" style={{display:"flex",alignItems:"center",gap:8,margin:"12px 0"}}>
+                        <input type="checkbox" checked={researchConsent} onChange={e=>setResearchConsent(e.target.checked)} />
+                        <span>أؤكد أن الصورة اختبارية غير شخصية، وأفهم أن النتائج بحثية غير تشخيصية.</span>
+                      </label>
+                      <button className="widePrimary" disabled={!researchConsent} onClick={analyze}>تشغيل التصنيف البحثي <Brain /></button>
+                    </>
                   )}
-
+                  {error && <div className="resultWarning" role="alert"><Alert /> {error}</div>}
                   {loading && (
                     <div className="analysisProgress" aria-live="polite">
-                      <div><span><Brain /><b>جاري تحليل الصورة</b></span><strong>{progress}%</strong></div>
-                      <div className="progressTrack"><span style={{ width: `${progress}%` }} /></div>
-                      <small>يرجى إبقاء الصفحة مفتوحة حتى تظهر النتيجة.</small>
+                      <div><span><Brain /><b>{stage}</b></span></div>
+                      <small>التحميل الأول كبير وقد يستغرق وقتًا. لا تُرسل الصورة خارج الجهاز.</small>
+                      <button className="secondaryButton" onClick={()=>{invalidateAnalysis();setLoading(false);setStage("");}}>إلغاء</button>
                     </div>
                   )}
 
@@ -667,20 +739,22 @@ export default function LabsPage() {
                       <div className="resultSummary">
                         <span><small>نوع الفحص</small><b>{report.title}</b></span>
                         <span><small>جودة الصورة</small><b>{report.quality}</b></span>
-                        <span><small>الثقة البصرية</small><b>{report.confidence}</b></span>
+                        <span><small>دقة سريرية</small><b>غير مثبتة</b></span>
                       </div>
 
+                      <SkinResearchResults classes={report.classes} />
                       {timelineEnabled && (
-                        <div className="timelineReport"><Timeline /><span><b>المتابعة الزمنية مفعّلة</b><small>{timeline.length} صورة محفوظة للمقارنة داخل هذه الحالة.</small></span></div>
+                        <div className="timelineReport"><Timeline /><span><b>المتابعة الزمنية مفعّلة</b><small>{timeline.length} صورة للمراجعة اليدوية خلال هذه الجلسة؛ لا تُحفظ الصور.</small></span></div>
                       )}
 
                       <div className="resultItems">
                         {report.items.map((item) => <p key={item}><Check />{item}</p>)}
                       </div>
 
-                      <div className="resultWarning"><Alert /> هذه النتيجة تحليل بصري أولي ولا تؤكد تشخيصًا طبيًا.</div>
+                      <div className="resultWarning"><Alert /> النتائج ليست احتمالات إصابة حقيقية. راجع مختصًا عند وجود مشكلة جلدية؛ عند صعوبة التنفس أو طفح شديد سريع الانتشار مع حرارة أو فقاعات واسعة، اطلب رعاية عاجلة.</div>
 
                       <footer>
+                        <button className="secondaryButton" disabled={ops.some(item=>item.id===report.id)} onClick={saveReport}><Report /> {ops.some(item=>item.id===report.id) ? "تم الحفظ محليًا" : "حفظ التقرير على هذا الجهاز"}</button>
                         <button className="secondaryButton" onClick={() => goTo("reports")}><Report /> عرض كل التقارير</button>
                         <button className="primaryButton" onClick={resetExam}><Camera /> بدء فحص جديد</button>
                       </footer>
@@ -737,7 +811,7 @@ export default function LabsPage() {
                 ))}
               </div>
             ) : (
-              <EmptyRecords Icon={History} title="لا توجد عمليات بعد" text="ابدأ أول فحص، وستظهر عملياته هنا تلقائيًا." onStart={() => openExam(exams[0])} />
+              <EmptyRecords Icon={History} title="لا توجد عمليات بعد" text="احفظ تقريرًا تجريبيًا ليظهر هنا." onStart={() => openExam(exams[0])} />
             )}
           </section>
         )}
@@ -757,13 +831,13 @@ export default function LabsPage() {
                     <small>{item.id}</small>
                     <h2>{item.test}</h2>
                     <p>{item.createdAt}</p>
-                    <div><span><small>الجودة</small><b>{item.quality}</b></span><span><small>الثقة</small><b>{item.confidence}</b></span></div>
+                    <div><span><small>الجودة</small><b>{item.quality}</b></span><span><small>الدقة السريرية</small><b>{item.modelVersion ? "غير مثبتة" : "—"}</b></span></div>
                     <button onClick={() => setSelectedReport(item)}>فتح التقرير <Arrow /></button>
                   </article>
                 ))}
               </div>
             ) : (
-              <EmptyRecords Icon={Report} title="لا توجد تقارير محفوظة" text="بعد إكمال أول تحليل سيُحفظ التقرير هنا على جهازك." onStart={() => openExam(exams[0])} />
+              <EmptyRecords Icon={Report} title="لا توجد تقارير محفوظة" text="عند اختيار حفظ التقرير بعد التحليل سيظهر هنا على جهازك." onStart={() => openExam(exams[0])} />
             )}
           </section>
         )}
@@ -793,22 +867,32 @@ export default function LabsPage() {
               <div className="savedReportTitle"><small>نوع الفحص</small><h3>{selectedReport.test}</h3><p>{selectedReport.createdAt}</p></div>
               <div className="resultSummary">
                 <span><small>الجودة</small><b>{selectedReport.quality}</b></span>
-                <span><small>الثقة البصرية</small><b>{selectedReport.confidence}</b></span>
+                <span><small>الدقة السريرية</small><b>{selectedReport.modelVersion ? "غير مثبتة" : "—"}</b></span>
                 <span><small>الأولوية</small><b>{selectedReport.priority}</b></span>
               </div>
+              {selectedReport.modelVersion === "vit-skin-q8-v1" && <SkinResearchResults classes={selectedReport.classes} />}
               <div className="resultItems">
                 {selectedReport.items?.map((item) => <p key={item}><Check />{item}</p>)}
               </div>
               {selectedReport.note && <div className="savedNote"><small>ملاحظات المستخدم</small><p>{selectedReport.note}</p></div>}
-              <div className="resultWarning"><Alert /> هذا التقرير تحليل بصري أولي وليس تشخيصًا طبيًا نهائيًا.</div>
+              <div className="resultWarning"><Alert /> هذا تقرير بحثي أو محاكاة قديمة، ولا يصلح للتشخيص الطبي.</div>
+              {error && <div className="resultWarning" role="alert">{error}</div>}
             </div>
-            <footer><button className="primaryButton" onClick={() => setSelectedReport(null)}>تم</button></footer>
+            <footer><button className="secondaryButton" onClick={deleteSavedReport}><Trash /> حذف التقرير من الجهاز</button><button className="primaryButton" onClick={() => setSelectedReport(null)}>تم</button></footer>
           </div>
         </div>
       )}
 
 
       <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;600;700;800;900&display=swap');
+        .lab button:disabled { opacity: .55; cursor: not-allowed; }
+        .lab .qualityScore strong { overflow-wrap: anywhere; font-size: 1.05em; }
+
+        html, body, #root, #root * {
+          font-family: 'Tajawal', Tahoma, Arial, sans-serif !important;
+        }
+
         :root {
           --ink: #12344b;
           --title: #0b4f7d;
@@ -848,7 +932,7 @@ export default function LabsPage() {
             radial-gradient(circle at 95% 0%, rgba(7, 152, 165, .12), transparent 26rem),
             radial-gradient(circle at 0% 55%, rgba(20, 121, 213, .09), transparent 28rem),
             linear-gradient(180deg, #f8fcfe 0%, #f1f8fb 100%);
-          font-family: var(--font-tibyan), "IBM Plex Sans Arabic", "Tajawal", "Noto Kufi Arabic", Tahoma, Arial, sans-serif;
+          font-family: 'Tajawal', Tahoma, Arial, sans-serif;
           font-size: 16px;
           line-height: 1.7;
           text-rendering: optimizeLegibility;
@@ -1063,7 +1147,7 @@ export default function LabsPage() {
 
         .heroGuide {
           align-self: stretch;
-          padding: 22px;
+          padding: 18px;
           border: 1px solid rgba(20, 121, 213, .12);
           border-radius: 26px;
           background: rgba(255, 255, 255, .86);
@@ -1094,28 +1178,37 @@ export default function LabsPage() {
         .examCard {
           --accent: var(--blue);
           --soft: #eaf4ff;
+          position: relative;
           min-width: 0;
+          min-height: 0;
           display: flex;
           flex-direction: column;
           padding: 22px;
+          overflow: hidden;
           border: 1px solid color-mix(in srgb, var(--accent) 15%, #dfeaf0);
           border-radius: 24px;
-          background: linear-gradient(160deg, #fff 0%, #fff 70%, var(--soft) 140%);
+          background: linear-gradient(160deg, #fff 0%, #fff 72%, var(--soft) 145%);
           box-shadow: 0 14px 40px rgba(24, 80, 112, .07);
           transition: transform .24s ease, box-shadow .24s ease, border-color .24s ease;
         }
+        .examCard::before {
+          content: "";
+          position: absolute;
+          top: 0;
+          right: 18px;
+          left: 18px;
+          height: 3px;
+          border-radius: 0 0 999px 999px;
+          background: linear-gradient(90deg, transparent, var(--accent), transparent);
+          opacity: .7;
+        }
         .examCard:hover { transform: translateY(-5px); border-color: color-mix(in srgb, var(--accent) 36%, #dfeaf0); box-shadow: 0 22px 52px rgba(24, 80, 112, .12); }
         .examCardTop { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-        .examIcon { width: 62px; height: 62px; display: grid; place-items: center; border-radius: 19px; color: var(--accent); background: var(--soft); }
-        .examIcon svg { width: 31px; height: 31px; }
+        .examIcon { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 19px; color: var(--accent); background: var(--soft); }
+        .examIcon svg { width: 26px; height: 26px; }
         .examCode { color: var(--accent); font-size: .68em; font-weight: 900; }
-        .examCard h3 { margin: 17px 0 0; color: var(--title); font-size: 1.24em; line-height: 1.4; }
-        .examCard > p { flex: 1; margin: 8px 0 0; color: var(--muted); font-size: .78em; line-height: 1.85; }
-        .examQuickList { display: grid; gap: 7px; margin-top: 15px; }
-        .examQuickList span { display: flex; align-items: center; gap: 6px; color: #58798b; font-size: .72em; }
-        .examQuickList svg { width: 15px; height: 15px; flex: 0 0 15px; color: var(--green); }
-        .examQuickList .moreCases { color: var(--accent); font-weight: 850; }
-        .examCard > button { width: 100%; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 19px; padding: 10px 14px; border: 0; border-radius: 14px; color: #fff; background: linear-gradient(145deg, var(--accent), color-mix(in srgb, var(--accent) 62%, var(--cyan))); font-size: .78em; font-weight: 900; }
+        .examCard h3 { margin: 12px 0 0; color: var(--title); font-size: 1.24em; line-height: 1.4; }
+        .examCard > button { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding: 10px 14px; border: 0; border-radius: 14px; color: #fff; background: linear-gradient(145deg, var(--accent), color-mix(in srgb, var(--accent) 62%, var(--cyan))); font-size: .78em; font-weight: 900; }
         .examCard > button svg { width: 18px; height: 18px; }
 
         .howSection { background: linear-gradient(135deg, #0d4d77, #0c6d88); color: #fff; }
@@ -1563,15 +1656,14 @@ export default function LabsPage() {
 
         .examCards { gap: 13px; }
         .examCard {
-          min-height: 100%;
-          padding: 19px;
+          min-height: 0;
+          padding: 16px;
           border-radius: var(--card-radius);
         }
-        .examIcon { width: 56px; height: 56px; border-radius: 16px; }
-        .examIcon svg { width: 28px; height: 28px; }
-        .examCard h3 { margin-top: 14px; font-size: 1.12em; }
-        .examCard > p { font-size: .76em; line-height: 1.8; }
-        .examCard > button { min-height: 46px; margin-top: 16px; border-radius: 12px; }
+        .examIcon { width: 50px; height: 50px; border-radius: 15px; }
+        .examIcon svg { width: 25px; height: 25px; }
+        .examCard h3 { margin-top: 10px; font-size: 1.08em; }
+        .examCard > button { min-height: 42px; margin-top: 11px; border-radius: 12px; }
 
         .howGrid { gap: 11px; }
         .howGrid article { padding: 19px; border-radius: 17px; }
@@ -1969,33 +2061,23 @@ export default function LabsPage() {
           .examCards { gap: 8px; }
           .examCard {
             min-width: 0;
-            padding: 12px;
+            min-height: 0;
+            padding: 10px;
           }
           .examIcon {
-            width: 44px;
-            height: 44px;
+            width: 38px;
+            height: 38px;
             border-radius: 13px;
           }
-          .examIcon svg { width: 22px; height: 22px; }
+          .examIcon svg { width: 17px; height: 17px; }
           .examCode { font-size: .58em; }
           .examCard h3 {
-            margin-top: 10px;
-            font-size: .88em;
-          }
-          .examCard > p {
-            font-size: .64em;
-            line-height: 1.65;
-          }
-          .examQuickList { gap: 5px; margin-top: 10px; }
-          .examQuickList span { gap: 4px; font-size: .58em; }
-          .examQuickList svg {
-            width: 12px;
-            height: 12px;
-            flex-basis: 12px;
+            margin-top: 7px;
+            font-size: .84em;
           }
           .examCard > button {
-            min-height: 40px;
-            margin-top: 12px;
+            min-height: 36px;
+            margin-top: 7px;
             padding: 8px;
             font-size: .62em;
           }
@@ -2025,44 +2107,29 @@ export default function LabsPage() {
 
           .examCards { gap: 5px; }
           .examCard {
-            padding: 8px;
+            min-height: 0;
+            padding: 7px;
             border-radius: 13px;
           }
           .examCardTop { gap: 4px; }
           .examIcon {
-            width: 34px;
-            height: 34px;
+            width: 32px;
+            height: 32px;
             border-radius: 10px;
           }
-          .examIcon svg { width: 18px; height: 18px; }
-          .examCode { font-size: .46em; }
+          .examIcon svg { width: 19px; height: 19px; }
+          .examCode { font-size: .49em; }
           .examCard h3 {
-            margin-top: 7px;
-            font-size: .68em;
-            line-height: 1.35;
-          }
-          .examCard > p {
-            margin-top: 5px;
-            font-size: .50em;
-            line-height: 1.55;
-          }
-          .examQuickList { gap: 3px; margin-top: 7px; }
-          .examQuickList span {
-            gap: 3px;
-            font-size: .46em;
-            line-height: 1.5;
-          }
-          .examQuickList svg {
-            width: 9px;
-            height: 9px;
-            flex-basis: 9px;
+            margin-top: 6px;
+            font-size: .70em;
+            line-height: 1.4;
           }
           .examCard > button {
-            min-height: 34px;
-            margin-top: 8px;
+            min-height: 32px;
+            margin-top: 6px;
             padding: 5px 6px;
             border-radius: 9px;
-            font-size: .49em;
+            font-size: .55em;
           }
           .examCard > button svg { width: 11px; height: 11px; }
 

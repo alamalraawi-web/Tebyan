@@ -14,14 +14,14 @@ import {
   Loader2,
   LockKeyhole,
   Mail,
+  Phone,
   RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { login, roleHome } from "../auth/authStore.js";
+import { login, restoreSession, roleHome } from "../auth/authStore.js";
 import TibyanBrandLogo from "../components/TibyanBrandLogo.js";
-const REMEMBERED_EMAIL_KEY = "tebyan.remembered-email";
 
 function HeartPulseIcon(props) {
   return (
@@ -204,133 +204,19 @@ const orbitIcons = [
   },
 ];
 
-const USERS_STORAGE_KEY = "tebyan-users";
-const LEGACY_ACCOUNT_KEYS = ["tebyan-user", "tebyan-profile"];
 const RESET_CODE_LENGTH = 6;
-const LOCAL_RESET_CODE = "246810";
-
-function readStoredValue(key, fallback = null) {
-  try {
-    const rawValue = localStorage.getItem(key);
-    return rawValue ? JSON.parse(rawValue) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function readStoredUsers() {
-  const users = readStoredValue(USERS_STORAGE_KEY, []);
-  return Array.isArray(users) ? users : [];
-}
-
-function findStoredAccount(emailValue) {
-  const email = emailValue.trim().toLowerCase();
-  const account = readStoredUsers().find(
-    (user) => user?.email?.trim().toLowerCase() === email
-  );
-
-  if (account) return account;
-
-  for (const key of LEGACY_ACCOUNT_KEYS) {
-    const legacyAccount = readStoredValue(key, null);
-    if (
-      legacyAccount?.email?.trim().toLowerCase() === email
-    ) {
-      return legacyAccount;
-    }
-  }
-
-  return null;
-}
-
-function updateStoredPassword(emailValue, password) {
-  const email = emailValue.trim().toLowerCase();
-  const updatedAt = new Date().toISOString();
-  const users = readStoredUsers();
-  let accountFound = false;
-
-  let updatedUsers = users.map((user) => {
-    if (user?.email?.trim().toLowerCase() !== email) {
-      return user;
-    }
-
-    accountFound = true;
-    return {
-      ...user,
-      password,
-      updatedAt,
-    };
-  });
-
-  if (!accountFound) {
-    const legacyAccount = LEGACY_ACCOUNT_KEYS
-      .map((key) => readStoredValue(key, null))
-      .find(
-        (account) =>
-          account?.email?.trim().toLowerCase() === email
-      );
-
-    if (legacyAccount) {
-      accountFound = true;
-      updatedUsers = [
-        ...updatedUsers,
-        {
-          ...legacyAccount,
-          id:
-            legacyAccount.id ||
-            globalThis.crypto?.randomUUID?.() ||
-            `recovered-${Date.now()}`,
-          email,
-          password,
-          updatedAt,
-          createdAt:
-            legacyAccount.createdAt || updatedAt,
-        },
-      ];
-    }
-  }
-
-  if (!accountFound) return false;
-
-  localStorage.setItem(
-    USERS_STORAGE_KEY,
-    JSON.stringify(updatedUsers)
-  );
-
-  for (const key of LEGACY_ACCOUNT_KEYS) {
-    const legacyAccount = readStoredValue(key, null);
-    if (
-      legacyAccount?.email?.trim().toLowerCase() === email
-    ) {
-      localStorage.setItem(
-        key,
-        JSON.stringify({
-          ...legacyAccount,
-          password,
-          updatedAt,
-        })
-      );
-    }
-  }
-
-  return true;
-}
 
 function createEmptyResetCode() {
-  return Array.from(
-    { length: RESET_CODE_LENGTH },
-    () => ""
-  );
+  return Array.from({ length: RESET_CODE_LENGTH }, () => "");
 }
 
 function LoginPage() {
   const navigate = useNavigate();
 
   const [formData, setFormData] = useState({
-    email: "",
+    phone: "",
     password: "",
   });
-  const [rememberEmail, setRememberEmail] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loadingAction, setLoadingAction] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -385,34 +271,30 @@ function LoginPage() {
 
   useEffect(() => {
     document.title = isRecovery
-      ? "تبيان - استعادة كلمة المرور"
+      ? "تبيان - استعادة رمز الدخول"
       : "تبيان - تسجيل الدخول";
   }, [isRecovery]);
 
   useEffect(() => {
-    try {
-      const rememberedEmail = localStorage.getItem(
-        REMEMBERED_EMAIL_KEY
-      );
-
-      if (rememberedEmail) {
-        setFormData((current) => ({
-          ...current,
-          email: rememberedEmail,
-        }));
-        setRememberEmail(true);
-      }
-    } catch (error) {
-      console.warn("تعذر قراءة البريد المحفوظ:", error);
-    }
-  }, []);
+    let active = true;
+    restoreSession().then((user) => {
+      if (active && user) navigate(roleHome(user.role), { replace: true });
+    });
+    return () => {
+      active = false;
+    };
+  }, [navigate]);
 
   function handleChange(event) {
     const { name, value } = event.target;
+    const nextValue =
+      name === "password"
+        ? value.replace(/\D/g, "").slice(0, 6)
+        : value;
 
     setFormData((current) => ({
       ...current,
-      [name]: value,
+      [name]: nextValue,
     }));
     setNotice(null);
   }
@@ -430,7 +312,7 @@ function LoginPage() {
 
   function openRecovery() {
     resetRecoveryState();
-    setResetEmail(formData.email.trim().toLowerCase());
+    setResetEmail(formData.phone.trim());
     setAuthView("recovery");
     setNotice(null);
   }
@@ -445,21 +327,21 @@ function LoginPage() {
   async function handleSubmit(event) {
     event.preventDefault();
 
-    const email = formData.email.trim().toLowerCase();
-    const password = formData.password;
+    const phone = formData.phone.trim();
+    const pin = formData.password;
 
-    if (!email || !password) {
+    if (!phone || !pin) {
       setNotice({
         type: "error",
-        text: "أدخل البريد الإلكتروني وكلمة المرور.",
+        text: "أدخل رقم الجوال ورمز الدخول.",
       });
       return;
     }
 
-    if (!email.includes("@")) {
+    if (!/^\d{6}$/.test(pin)) {
       setNotice({
         type: "error",
-        text: "أدخل بريدًا إلكترونيًا صحيحًا.",
+        text: "رمز الدخول يجب أن يكون 6 أرقام بالضبط.",
       });
       return;
     }
@@ -468,17 +350,7 @@ function LoginPage() {
     setNotice(null);
 
     try {
-      await new Promise((resolve) =>
-        window.setTimeout(resolve, 450)
-      );
-
-      if (rememberEmail) {
-        localStorage.setItem(REMEMBERED_EMAIL_KEY, email);
-      } else {
-        localStorage.removeItem(REMEMBERED_EMAIL_KEY);
-      }
-
-      const user = login(email, password);
+      const user = await login(phone, pin);
       setNotice({
         type: "success",
         text: "تم تسجيل الدخول بنجاح.",
@@ -486,101 +358,40 @@ function LoginPage() {
 
       window.setTimeout(() => {
         navigate(roleHome(user.role), { replace: true });
-      }, 350);
+      }, 180);
     } catch (error) {
       setNotice({
         type: "error",
         text:
           error?.message === "INVALID_CREDENTIALS"
-            ? "البريد الإلكتروني أو كلمة المرور غير صحيحة."
-            : "تعذر تسجيل الدخول حاليًا.",
+            ? "رقم الجوال أو رمز الدخول غير صحيح."
+            : error?.message === "INVALID_PHONE"
+              ? "أدخل رقم جوال صحيحًا."
+              : error?.message === "INVALID_PIN"
+                ? "رمز الدخول يجب أن يكون 6 أرقام."
+                : error?.message === "AUTH_CONFIRMATION_REQUIRED"
+                  ? "الحساب يحتاج تفعيل إعداد المصادقة. أوقف Confirm email في Supabase."
+                  : error?.message === "ACCOUNT_INACTIVE"
+                    ? "هذا الحساب غير نشط حاليًا."
+                    : error?.message === "RATE_LIMIT"
+                      ? "تمت محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى."
+                      : error?.message || "تعذر تسجيل الدخول حاليًا.",
       });
     } finally {
       setLoadingAction(null);
     }
   }
 
-  async function handleSocialLogin(provider) {
-    setLoadingAction(provider);
-    setNotice(null);
-
-    try {
-      await new Promise((resolve) => {
-        window.setTimeout(resolve, 800);
-      });
-
-      const providerName =
-        provider === "google" ? "Google" : "Apple";
-
-      localStorage.setItem(
-        "tebyan-user",
-        JSON.stringify({
-          email: `${provider}@example.com`,
-          provider,
-          loggedIn: true,
-          emailConfirmed: true,
-        })
-      );
-
-      setNotice({
-        type: "success",
-        text: `تم تسجيل الدخول بواسطة ${providerName}.`,
-      });
-
-      window.setTimeout(() => {
-        navigate("/home", { replace: true });
-      }, 500);
-    } catch {
-      setNotice({
-        type: "error",
-        text: "تعذر تسجيل الدخول بهذه الطريقة.",
-      });
-    } finally {
-      setLoadingAction(null);
-    }
+  async function handleSocialLogin() {
+    setNotice({ type: "error", text: "تسجيل الدخول الاجتماعي غير مفعّل لهذا المشروع." });
   }
 
   async function handleRecoveryEmailSubmit(event) {
     event.preventDefault();
-    const email = resetEmail.trim().toLowerCase();
-
-    if (!email || !email.includes("@")) {
-      setNotice({
-        type: "error",
-        text: "أدخل بريدًا إلكترونيًا صحيحًا.",
-      });
-      return;
-    }
-
-    if (!findStoredAccount(email)) {
-      setNotice({
-        type: "error",
-        text: "لا يوجد حساب مسجل بهذا البريد الإلكتروني.",
-      });
-      return;
-    }
-
-    setLoadingAction("recovery-email");
-    setNotice(null);
-
-    try {
-      await new Promise((resolve) =>
-        window.setTimeout(resolve, 500)
-      );
-      setResetEmail(email);
-      setIssuedResetCode(LOCAL_RESET_CODE);
-      setResetCode(createEmptyResetCode());
-      setResetStep(2);
-      setNotice({
-        type: "success",
-        text: "تم تجهيز رمز التحقق بنجاح.",
-      });
-      window.setTimeout(() => {
-        resetCodeRefs.current[0]?.focus();
-      }, 80);
-    } finally {
-      setLoadingAction(null);
-    }
+    setNotice({
+      type: "error",
+      text: "استعادة رمز الدخول تلقائيًا تحتاج خدمة تحقق مستقلة ولم تُفعّل بعد. تواصل مع إدارة تبيان لإعادة الرمز بأمان.",
+    });
   }
 
   function handleResetCodeChange(index, value) {
@@ -626,103 +437,20 @@ function LoginPage() {
 
   function handleVerifyResetCode(event) {
     event.preventDefault();
-
-    if (enteredResetCode.length !== RESET_CODE_LENGTH) {
-      setNotice({
-        type: "error",
-        text: "أدخل رمز التحقق كاملًا.",
-      });
-      return;
-    }
-
-    if (enteredResetCode !== issuedResetCode) {
-      setNotice({
-        type: "error",
-        text: "رمز التحقق غير صحيح. حاول مرة أخرى.",
-      });
-      return;
-    }
-
-    setNotice(null);
-    setResetStep(3);
+    setNotice({ type: "error", text: "خدمة التحقق لاستعادة الرمز غير مفعلة." });
   }
 
   async function resendResetCode() {
-    setLoadingAction("resend-code");
-    setNotice(null);
-
-    try {
-      await new Promise((resolve) =>
-        window.setTimeout(resolve, 420)
-      );
-      setIssuedResetCode(LOCAL_RESET_CODE);
-      setResetCode(createEmptyResetCode());
-      setNotice({
-        type: "success",
-        text: "تم تجهيز رمز تحقق جديد.",
-      });
-      window.setTimeout(() => {
-        resetCodeRefs.current[0]?.focus();
-      }, 80);
-    } finally {
-      setLoadingAction(null);
-    }
+    setNotice({ type: "error", text: "خدمة إرسال رمز الاستعادة غير مفعلة." });
   }
 
   async function handleNewPasswordSubmit(event) {
     event.preventDefault();
-
-    if (newPassword.length < 6) {
-      setNotice({
-        type: "error",
-        text: "كلمة المرور يجب أن تكون 6 أحرف على الأقل.",
-      });
-      return;
-    }
-
-    if (newPassword !== confirmNewPassword) {
-      setNotice({
-        type: "error",
-        text: "كلمتا المرور غير متطابقتين.",
-      });
-      return;
-    }
-
-    setLoadingAction("save-password");
-    setNotice(null);
-
-    try {
-      await new Promise((resolve) =>
-        window.setTimeout(resolve, 480)
-      );
-
-      if (!updateStoredPassword(resetEmail, newPassword)) {
-        setNotice({
-          type: "error",
-          text: "تعذر العثور على الحساب. أعد المحاولة من البداية.",
-        });
-        setResetStep(1);
-        return;
-      }
-
-      setResetStep(4);
-    } finally {
-      setLoadingAction(null);
-    }
+    setNotice({ type: "error", text: "لا يمكن تغيير رمز الدخول بدون تحقق آمن من الهوية." });
   }
 
   function completeRecovery() {
-    setFormData((current) => ({
-      ...current,
-      email: resetEmail,
-      password: "",
-    }));
-    setAuthView("login");
-    resetRecoveryState();
-    setNotice({
-      type: "success",
-      text: "تم تحديث كلمة المرور. سجّل دخولك بالكلمة الجديدة.",
-    });
+    closeRecovery();
   }
 
   return (
@@ -824,7 +552,7 @@ function LoginPage() {
               <p>
                 {isRecovery
                   ? recoveryCopy[resetStep].description
-                  : "سجّل الدخول للوصول إلى حسابك ومتابعة رحلتك الصحية."}
+                  : "أدخل رقم جوالك ورمز الدخول للوصول مباشرة إلى حسابك."}
               </p>
             </div>
 
@@ -880,23 +608,24 @@ function LoginPage() {
                 <form
                   onSubmit={handleSubmit}
                   className="tebyan-login-form"
+                  autoComplete="off"
                 >
                   <label className="tebyan-field">
-                    <span>البريد الإلكتروني</span>
+                    <span>رقم الجوال</span>
                     <div className="tebyan-input-wrapper">
-                      <Mail
+                      <Phone
                         className="tebyan-input-icon"
                         size={20}
                       />
                       <input
-                        id="email"
-                        name="email"
-                        type="email"
+                        id="phone"
+                        name="phone"
+                        type="tel"
                         dir="ltr"
-                        inputMode="email"
-                        autoComplete="email"
-                        placeholder="name@example.com"
-                        value={formData.email}
+                        inputMode="tel"
+                        autoComplete="off"
+                        placeholder="05xxxxxxxx"
+                        value={formData.phone}
                         onChange={handleChange}
                         disabled={isBusy}
                         required
@@ -905,7 +634,7 @@ function LoginPage() {
                   </label>
 
                   <label className="tebyan-field">
-                    <span>كلمة المرور</span>
+                    <span>رمز الدخول</span>
                     <div className="tebyan-input-wrapper">
                       <LockKeyhole
                         className="tebyan-input-icon"
@@ -916,8 +645,10 @@ function LoginPage() {
                         name="password"
                         type={showPassword ? "text" : "password"}
                         dir="ltr"
-                        autoComplete="current-password"
-                        placeholder="••••••••"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        placeholder="••••••"
+                        maxLength={6}
                         value={formData.password}
                         onChange={handleChange}
                         disabled={isBusy}
@@ -932,8 +663,8 @@ function LoginPage() {
                         disabled={isBusy}
                         aria-label={
                           showPassword
-                            ? "إخفاء كلمة المرور"
-                            : "إظهار كلمة المرور"
+                            ? "إخفاء رمز الدخول"
+                            : "إظهار رمز الدخول"
                         }
                       >
                         {showPassword ? (
@@ -944,32 +675,6 @@ function LoginPage() {
                       </button>
                     </div>
 
-                    <button
-                      type="button"
-                      className="tebyan-forgot-password"
-                      onClick={openRecovery}
-                      disabled={isBusy}
-                    >
-                      <HelpCircle size={14} />
-                      نسيت كلمة المرور؟
-                    </button>
-                  </label>
-
-                  <label
-                    htmlFor="remember-email"
-                    className={
-                      isBusy
-                        ? "tebyan-remember disabled"
-                        : "tebyan-remember"
-                    }
-                  >
-                    <Checkbox
-                      id="remember-email"
-                      checked={rememberEmail}
-                      disabled={isBusy}
-                      onCheckedChange={setRememberEmail}
-                    />
-                    تذكر بريدي الإلكتروني
                   </label>
 
                   <button
@@ -993,45 +698,6 @@ function LoginPage() {
                     )}
                   </button>
 
-                  <div className="tebyan-login-separator">
-                    <span>أو المتابعة بواسطة</span>
-                  </div>
-
-                  <div className="tebyan-social-grid">
-                    <button
-                      type="button"
-                      className="tebyan-social-button"
-                      onClick={() => handleSocialLogin("google")}
-                      disabled={isBusy}
-                    >
-                      {loadingAction === "google" ? (
-                        <Loader2
-                          className="tebyan-spinner"
-                          size={20}
-                        />
-                      ) : (
-                        <GoogleIcon />
-                      )}
-                      Google
-                    </button>
-
-                    <button
-                      type="button"
-                      className="tebyan-social-button"
-                      onClick={() => handleSocialLogin("apple")}
-                      disabled={isBusy}
-                    >
-                      {loadingAction === "apple" ? (
-                        <Loader2
-                          className="tebyan-spinner"
-                          size={20}
-                        />
-                      ) : (
-                        <Apple size={21} />
-                      )}
-                      Apple
-                    </button>
-                  </div>
                 </form>
 
                 <p className="tebyan-signup-link">
@@ -1116,9 +782,9 @@ function LoginPage() {
                     <div className="tebyan-demo-code">
                       <div>
                         <span>
-                          رمز التحقق في النسخة المحلية
+                          رمز التحقق الآمن
                         </span>
-                        <strong>{issuedResetCode}</strong>
+                        <strong>{issuedResetCode || "غير متاح"}</strong>
                       </div>
                       <ShieldCheck size={23} />
                     </div>

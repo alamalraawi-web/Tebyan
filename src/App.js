@@ -1,4 +1,6 @@
+import { NotificationsProvider, useNotifications } from './followup/Notifications.js';
 import {
+  Component,
   Suspense,
   lazy,
   memo,
@@ -7,73 +9,16 @@ import {
   useState,
 } from "react";
 
-import {
-  Navigate,
-  Route,
-  Routes,
-  useLocation,
-} from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
-import BottomNavigation from "./components/BottomNavigation.js";
+// Vite chooses the portal at build/start time, not from the URL.
+const PortalRoutes = import.meta.env.MODE === 'admin'
+  ? lazy(() => import('./AdminRoutes.js'))
+  : lazy(() => import('./PublicRoutes.js'));
 
-const LoginPage = lazy(() => import("./pages/LoginPage.js"));
-const SignupPage = lazy(() => import("./pages/SignupPage.js"));
-const HomePage = lazy(() => import("./pages/HomePage.js"));
-const TibyanSettings = lazy(() => import("./components/TibyanSettings.js"));
-const PharmacyPage = lazy(() => import("./pages/PharmacyPage.js"));
-const NutritionPage = lazy(() => import("./pages/NutritionPage.js"));
-const LabsPage = lazy(() => import("./pages/LabsPage.js"));
-const ConsultationsPage = lazy(() => import("./pages/ConsultationsPage.js"));
-const PlaceholderPage = lazy(() => import("./pages/PlaceholderPage.js"));
-const DoctorLayout = lazy(() => import("./doctor/DoctorLayout.js"));
-const DoctorDashboard = lazy(() => import("./pages/doctor/DoctorDashboard.js"));
-const DoctorConsultations = lazy(() => import("./pages/doctor/DoctorConsultations.js"));
-const DoctorConsultationDetail = lazy(() => import("./pages/doctor/DoctorConsultationDetail.js"));
-const DoctorPatients = lazy(() => import("./pages/doctor/DoctorPatients.js"));
-const DoctorPatientDetail = lazy(() => import("./pages/doctor/DoctorPatientDetail.js"));
-const DoctorAppointments = lazy(() => import("./pages/doctor/DoctorAppointments.js"));
-const DoctorDiseases = lazy(() => import("./pages/doctor/DoctorDiseases.js"));
-const DoctorMessages = lazy(() => import("./pages/doctor/DoctorMessages.js"));
-const DoctorChat = lazy(() => import("./pages/doctor/DoctorChat.js"));
-const DoctorNotifications = lazy(() => import("./pages/doctor/DoctorNotifications.js"));
-const DoctorSettings = lazy(() => import("./pages/doctor/DoctorSettings.js"));
-const PharmacyLayout = lazy(() => import("./pharmacy/PharmacyLayout.js"));
-const PharmacyDashboard = lazy(() => import("./pages/pharmacy/PharmacyDashboard.js"));
-const PharmacyOrders = lazy(() => import("./pages/pharmacy/PharmacyOrders.js"));
-const PharmacyOrderDetail = lazy(() => import("./pages/pharmacy/PharmacyOrderDetail.js"));
-const PharmacyPrescriptions = lazy(() => import("./pages/pharmacy/PharmacyPrescriptions.js"));
-const PharmacyInventory = lazy(() => import("./pages/pharmacy/PharmacyInventory.js"));
-const PharmacyConsultations = lazy(() => import("./pages/pharmacy/PharmacyConsultations.js"));
-const PharmacyMessages = lazy(() => import("./pages/pharmacy/PharmacyMessages.js"));
-const PharmacyNotifications = lazy(() => import("./pages/pharmacy/PharmacyNotifications.js"));
-const PharmacyReports = lazy(() => import("./pages/pharmacy/PharmacyReports.js"));
-const PharmacySettings = lazy(() => import("./pages/pharmacy/PharmacySettings.js"));
-
-/*
-  تحميل ملفات الصفحات مسبقًا بعد استقرار الصفحة الأولى.
-  هذا لا يغيّر الواجهات أو الأنيميشن، لكنه يجعل أول دخول لكل صفحة أسرع.
-*/
-if (typeof window !== "undefined") {
-  const prefetchRoutes = () => {
-    void import("./pages/HomePage.js");
-    void import("./components/TibyanSettings.js");
-    void import("./pages/PharmacyPage.js");
-    void import("./pages/NutritionPage.js");
-    void import("./pages/LabsPage.js");
-    void import("./pages/ConsultationsPage.js");
-    void import("./pages/PlaceholderPage.js");
-    void import("./doctor/DoctorLayout.js");
-    void import("./pages/doctor/DoctorDashboard.js");
-    void import("./pharmacy/PharmacyLayout.js");
-    void import("./pages/pharmacy/PharmacyDashboard.js");
-  };
-
-  if ("requestIdleCallback" in window) {
-    window.requestIdleCallback(prefetchRoutes, { timeout: 900 });
-  } else {
-    window.setTimeout(prefetchRoutes, 350);
-  }
-}
+const BottomNavigation = import.meta.env.MODE === 'admin'
+  ? null
+  : lazy(() => import('./components/BottomNavigation.js'));
 
 /* =========================================================
    حركة الانتقال الأصلية المستخرجة من الصفحة المرجعية
@@ -205,299 +150,1279 @@ function RouteTransition() {
 }
 
 /* =========================================================
+   توجيه البداية حسب جلسة Supabase المحفوظة
+========================================================= */
+
+class TibyanErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('Tibyan render error:', error, info);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div dir="rtl" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: '#f7fbfd', color: '#17324d', fontFamily: 'inherit' }}>
+        <div style={{ width: 'min(100%, 520px)', padding: 24, borderRadius: 22, border: '1px solid #dceaf2', background: '#fff', boxShadow: '0 18px 55px rgba(33,74,105,.10)', textAlign: 'center' }}>
+          <strong style={{ display: 'block', marginBottom: 8, fontSize: 20 }}>تعذر فتح هذه الصفحة</strong>
+          <p style={{ margin: 0, color: '#6d8193', lineHeight: 1.8 }}>حدث خطأ أثناء تحميل أحد مكونات تبيان. افتح وحدة المطور Console لمعرفة التفاصيل أو أعد تحميل الصفحة.</p>
+        </div>
+      </div>
+    );
+  }
+}
+
+/* =========================================================
    جميع مسارات المشروع
 ========================================================= */
 
-function AppRoutes() {
-  return (
-    <Routes>
-      {/* أول تشغيل يفتح تسجيل الدخول */}
-      <Route
-        path="/"
-        element={
-          <Navigate
-            to="/login"
-            replace
-          />
+/* =========================================================
+   إعدادات تبيان العامة — بدون Context
+   TibyanSettings.js يحفظ القيم في localStorage ويرسل حدثاً عاماً،
+   وهذا الجزء يلتقط التغيير ويطبقه على التطبيق كله.
+========================================================= */
+
+const TIBYAN_SETTINGS_KEY = "tibyan-app-settings-v1";
+
+const TIBYAN_DEFAULT_SETTINGS = {
+  language: "ar",
+  theme: "system",
+  notificationsEnabled: true,
+  appointmentReminders: true,
+  reportNotifications: true,
+  pharmacyNotifications: true,
+  lockOnBackground: true,
+  hideSensitivePreview: true,
+  largeText: false,
+  highContrast: false,
+  reducedMotion: false,
+  dataSaver: false,
+  autoSync: true,
+};
+
+const TIBYAN_DIRECTIONS = {
+  ar: "rtl",
+  en: "ltr",
+  fr: "ltr",
+  es: "ltr",
+  de: "ltr",
+  tr: "ltr",
+  zh: "ltr",
+};
+
+const TIBYAN_COMMON_TEXT = {
+  en: {
+    "الصفحة الرئيسية": "Home",
+    "التنقل الرئيسي": "Main navigation",
+    "إعدادات تبيان": "Tibyan Settings",
+    "أنا هنا": "I'm here",
+    "للمساعدة": "to help",
+    "شريط التنقل السفلي لخدمات تبيان": "Tibyan services bottom navigation",
+    "الفحوصات والمختبرات": "Labs & Tests",
+    "التغذية العلاجية الذكية": "Smart Clinical Nutrition",
+    "الصيدلية الذكية": "Smart Pharmacy",
+    "خطة مخصصة": "Personalized plan",
+    "بحث فوري": "Instant search",
+    "حجز سريع": "Quick booking",
+    "5 فحوصات ذكية": "5 smart tests",
+    "الرئيسية": "Home",
+    "الصفحة الرئيسية": "Home",
+    "الإعدادات": "Settings",
+    "الإشعارات": "Notifications",
+    "الرسائل": "Messages",
+    "المزيد": "More",
+    "الصيدلية": "Pharmacy",
+    "التغذية": "Nutrition",
+    "التغذية العلاجية": "Clinical Nutrition",
+    "الاستشارات": "Consultations",
+    "الاستشارات والمواعيد": "Consultations & Appointments",
+    "المواعيد": "Appointments",
+    "التقارير": "Reports",
+    "الطلبات": "Orders",
+    "المخزون": "Inventory",
+    "الوصفات": "Prescriptions",
+    "المرضى": "Patients",
+    "الأطباء": "Doctors",
+    "الأمراض": "Diseases",
+    "لوحة التحكم": "Dashboard",
+    "السجل الصحي": "Health Record",
+    "عرض الكل": "View all",
+    "بحث": "Search",
+    "إضافة": "Add",
+    "حفظ": "Save",
+    "إلغاء": "Cancel",
+    "رجوع": "Back",
+    "التالي": "Next",
+    "السابق": "Previous",
+    "تفاصيل": "Details",
+    "جديد": "New",
+    "اليوم": "Today",
+    "غداً": "Tomorrow",
+    "مكتمل": "Completed",
+    "قيد الانتظار": "Pending",
+    "أحتاج طبيباً الآن": "I need a doctor now",
+    "تبيان": "Tibyan",
+    "صحتك أوضح": "Your health, clearer",
+  },
+  fr: {
+    "الصفحة الرئيسية": "Accueil",
+    "التنقل الرئيسي": "Navigation principale",
+    "إعدادات تبيان": "Paramètres Tibyan",
+    "أنا هنا": "Je suis là",
+    "للمساعدة": "pour vous aider",
+    "شريط التنقل السفلي لخدمات تبيان": "Navigation inférieure des services Tibyan",
+    "الفحوصات والمختبرات": "Analyses et laboratoires",
+    "التغذية العلاجية الذكية": "Nutrition clinique intelligente",
+    "الصيدلية الذكية": "Pharmacie intelligente",
+    "خطة مخصصة": "Plan personnalisé",
+    "بحث فوري": "Recherche instantanée",
+    "حجز سريع": "Réservation rapide",
+    "5 فحوصات ذكية": "5 analyses intelligentes",
+    "الرئيسية": "Accueil",
+    "الإعدادات": "Paramètres",
+    "الإشعارات": "Notifications",
+    "الرسائل": "Messages",
+    "المزيد": "Plus",
+    "الصيدلية": "Pharmacie",
+    "التغذية": "Nutrition",
+    "الاستشارات": "Consultations",
+    "المواعيد": "Rendez-vous",
+    "التقارير": "Rapports",
+    "الطلبات": "Commandes",
+    "المخزون": "Stock",
+    "المرضى": "Patients",
+    "الأطباء": "Médecins",
+    "بحث": "Rechercher",
+    "حفظ": "Enregistrer",
+    "إلغاء": "Annuler",
+    "رجوع": "Retour",
+  },
+  es: {
+    "الصفحة الرئيسية": "Inicio",
+    "التنقل الرئيسي": "Navegación principal",
+    "إعدادات تبيان": "Configuración de Tibyan",
+    "أنا هنا": "Estoy aquí",
+    "للمساعدة": "para ayudar",
+    "شريط التنقل السفلي لخدمات تبيان": "Navegación inferior de servicios Tibyan",
+    "الفحوصات والمختبرات": "Análisis y laboratorios",
+    "التغذية العلاجية الذكية": "Nutrición clínica inteligente",
+    "الصيدلية الذكية": "Farmacia inteligente",
+    "خطة مخصصة": "Plan personalizado",
+    "بحث فوري": "Búsqueda instantánea",
+    "حجز سريع": "Reserva rápida",
+    "5 فحوصات ذكية": "5 análisis inteligentes",
+    "الرئيسية": "Inicio",
+    "الإعدادات": "Configuración",
+    "الإشعارات": "Notificaciones",
+    "الرسائل": "Mensajes",
+    "المزيد": "Más",
+    "الصيدلية": "Farmacia",
+    "التغذية": "Nutrición",
+    "الاستشارات": "Consultas",
+    "المواعيد": "Citas",
+    "التقارير": "Informes",
+    "الطلبات": "Pedidos",
+    "المخزون": "Inventario",
+    "المرضى": "Pacientes",
+    "الأطباء": "Médicos",
+    "بحث": "Buscar",
+    "حفظ": "Guardar",
+    "إلغاء": "Cancelar",
+    "رجوع": "Volver",
+  },
+  de: {
+    "الصفحة الرئيسية": "Startseite",
+    "التنقل الرئيسي": "Hauptnavigation",
+    "إعدادات تبيان": "Tibyan Einstellungen",
+    "أنا هنا": "Ich bin hier",
+    "للمساعدة": "um zu helfen",
+    "شريط التنقل السفلي لخدمات تبيان": "Untere Navigation der Tibyan-Dienste",
+    "الفحوصات والمختبرات": "Tests und Labore",
+    "التغذية العلاجية الذكية": "Intelligente klinische Ernährung",
+    "الصيدلية الذكية": "Intelligente Apotheke",
+    "خطة مخصصة": "Persönlicher Plan",
+    "بحث فوري": "Sofortsuche",
+    "حجز سريع": "Schnellbuchung",
+    "5 فحوصات ذكية": "5 intelligente Tests",
+    "الرئيسية": "Startseite",
+    "الإعدادات": "Einstellungen",
+    "الإشعارات": "Benachrichtigungen",
+    "الرسائل": "Nachrichten",
+    "المزيد": "Mehr",
+    "الصيدلية": "Apotheke",
+    "التغذية": "Ernährung",
+    "الاستشارات": "Beratungen",
+    "المواعيد": "Termine",
+    "التقارير": "Berichte",
+    "الطلبات": "Bestellungen",
+    "المخزون": "Bestand",
+    "المرضى": "Patienten",
+    "الأطباء": "Ärzte",
+    "بحث": "Suchen",
+    "حفظ": "Speichern",
+    "إلغاء": "Abbrechen",
+    "رجوع": "Zurück",
+  },
+  tr: {
+    "الصفحة الرئيسية": "Ana Sayfa",
+    "التنقل الرئيسي": "Ana gezinme",
+    "إعدادات تبيان": "Tibyan Ayarları",
+    "أنا هنا": "Buradayım",
+    "للمساعدة": "yardım etmek için",
+    "شريط التنقل السفلي لخدمات تبيان": "Tibyan hizmetleri alt gezinme",
+    "الفحوصات والمختبرات": "Testler ve laboratuvarlar",
+    "التغذية العلاجية الذكية": "Akıllı klinik beslenme",
+    "الصيدلية الذكية": "Akıllı eczane",
+    "خطة مخصصة": "Kişisel plan",
+    "بحث فوري": "Anında arama",
+    "حجز سريع": "Hızlı rezervasyon",
+    "5 فحوصات ذكية": "5 akıllı test",
+    "الرئيسية": "Ana Sayfa",
+    "الإعدادات": "Ayarlar",
+    "الإشعارات": "Bildirimler",
+    "الرسائل": "Mesajlar",
+    "المزيد": "Daha Fazla",
+    "الصيدلية": "Eczane",
+    "التغذية": "Beslenme",
+    "الاستشارات": "Danışmalar",
+    "المواعيد": "Randevular",
+    "التقارير": "Raporlar",
+    "الطلبات": "Siparişler",
+    "المخزون": "Stok",
+    "المرضى": "Hastalar",
+    "الأطباء": "Doktorlar",
+    "بحث": "Ara",
+    "حفظ": "Kaydet",
+    "إلغاء": "İptal",
+    "رجوع": "Geri",
+  },
+  zh: {
+    "الصفحة الرئيسية": "首页",
+    "التنقل الرئيسي": "主导航",
+    "إعدادات تبيان": "Tibyan 设置",
+    "أنا هنا": "我在这里",
+    "للمساعدة": "为您提供帮助",
+    "شريط التنقل السفلي لخدمات تبيان": "Tibyan 服务底部导航",
+    "الفحوصات والمختبرات": "检查与实验室",
+    "التغذية العلاجية الذكية": "智能临床营养",
+    "الصيدلية الذكية": "智能药房",
+    "خطة مخصصة": "个性化方案",
+    "بحث فوري": "即时搜索",
+    "حجز سريع": "快速预约",
+    "5 فحوصات ذكية": "5 项智能检查",
+    "الرئيسية": "首页",
+    "الإعدادات": "设置",
+    "الإشعارات": "通知",
+    "الرسائل": "消息",
+    "المزيد": "更多",
+    "الصيدلية": "药房",
+    "التغذية": "营养",
+    "الاستشارات": "咨询",
+    "المواعيد": "预约",
+    "التقارير": "报告",
+    "الطلبات": "订单",
+    "المخزون": "库存",
+    "المرضى": "患者",
+    "الأطباء": "医生",
+    "بحث": "搜索",
+    "حفظ": "保存",
+    "إلغاء": "取消",
+    "رجوع": "返回",
+  },
+};
+
+const tibyanOriginalText = new WeakMap();
+const tibyanOriginalAttrs = new WeakMap();
+const tibyanCssOriginals = new WeakMap();
+
+function readTibyanSettings() {
+  if (typeof window === "undefined") return { ...TIBYAN_DEFAULT_SETTINGS };
+
+  try {
+    const stored = JSON.parse(
+      window.localStorage.getItem(TIBYAN_SETTINGS_KEY) || "{}"
+    );
+    return { ...TIBYAN_DEFAULT_SETTINGS, ...stored };
+  } catch {
+    return { ...TIBYAN_DEFAULT_SETTINGS };
+  }
+}
+
+function resolveTibyanTheme(settings) {
+  if (settings.theme !== "system") return settings.theme;
+  return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches
+    ? "dark"
+    : "light";
+}
+
+function applyTibyanRootSettings(settings, pathname) {
+  const root = document.documentElement;
+  const theme = resolveTibyanTheme(settings);
+  const isLabs = pathname === "/main/labs" || pathname === "/labs";
+  const direction = isLabs
+    ? "rtl"
+    : TIBYAN_DIRECTIONS[settings.language] || "rtl";
+
+  root.lang = isLabs ? "ar" : settings.language || "ar";
+  root.dir = direction;
+  root.dataset.tibyanTheme = theme;
+  root.dataset.tibyanLanguage = isLabs ? "ar" : settings.language || "ar";
+  root.dataset.tibyanRoute = pathname || "/";
+  root.style.colorScheme = theme;
+
+  root.classList.toggle("tibyan-text-large", Boolean(settings.largeText));
+  root.classList.toggle("tibyan-high-contrast", Boolean(settings.highContrast));
+  root.classList.toggle("tibyan-reduced-motion", Boolean(settings.reducedMotion));
+  root.classList.toggle("tibyan-data-saver", Boolean(settings.dataSaver));
+  root.classList.toggle(
+    "tibyan-hide-sensitive-preview",
+    Boolean(settings.hideSensitivePreview)
+  );
+
+  window.__TIBYAN_SETTINGS__ = {
+    ...settings,
+    resolvedTheme: theme,
+    direction,
+  };
+}
+
+function parseTibyanColor(value) {
+  if (!value) return null;
+
+  const hex = value.match(/^#([0-9a-f]{3,8})$/i);
+  if (hex) {
+    let raw = hex[1];
+    if (raw.length === 3 || raw.length === 4) {
+      raw = raw.split("").map((c) => c + c).join("");
+    }
+    const hasAlpha = raw.length === 8;
+    const n = parseInt(raw.slice(0, 6), 16);
+    return {
+      r: (n >> 16) & 255,
+      g: (n >> 8) & 255,
+      b: n & 255,
+      a: hasAlpha ? parseInt(raw.slice(6, 8), 16) / 255 : 1,
+    };
+  }
+
+  const rgb = value.match(
+    /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i
+  );
+
+  if (!rgb) return null;
+
+  return {
+    r: Number(rgb[1]),
+    g: Number(rgb[2]),
+    b: Number(rgb[3]),
+    a: rgb[4] === undefined ? 1 : Number(rgb[4]),
+  };
+}
+
+function tibyanBrightness(c) {
+  return (c.r * 299 + c.g * 587 + c.b * 114) / 1000;
+}
+
+function rgbToTibyanHsl(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+
+  return [h * 360, s * 100, l * 100];
+}
+
+function tibyanHsl(h, s, l, a = 1) {
+  return a >= 0.995
+    ? `hsl(${Math.round(h)} ${Math.round(s)}% ${Math.round(l)}%)`
+    : `hsl(${Math.round(h)} ${Math.round(s)}% ${Math.round(l)}% / ${a})`;
+}
+
+function mapTibyanColor(color, mode) {
+  const c = parseTibyanColor(color);
+  if (!c || c.a <= 0.03) return color;
+
+  const light = tibyanBrightness(c);
+  const [h, s] = rgbToTibyanHsl(c.r, c.g, c.b);
+
+  if (mode === "background") {
+    if (light < 175) return color;
+    if (s > 58 && light < 225) return color;
+    const targetL = light > 242 ? 12 : light > 215 ? 15 : 18;
+    const targetS = s < 14 ? 28 : Math.min(42, Math.max(22, s * 0.55));
+    return tibyanHsl(s < 14 ? 205 : h, targetS, targetL, c.a);
+  }
+
+  if (mode === "text") {
+    if (light > 165) return color;
+    if (s > 62 && light > 90) {
+      return tibyanHsl(h, Math.min(78, s), 72, c.a);
+    }
+    return tibyanHsl(s < 16 ? 195 : h, Math.max(18, Math.min(58, s)), 88, c.a);
+  }
+
+  if (mode === "border") {
+    if (light < 145) return color;
+    return tibyanHsl(s < 12 ? 198 : h, Math.min(38, Math.max(18, s)), 30, Math.min(c.a, 0.7));
+  }
+
+  return color;
+}
+
+function transformTibyanCssValue(value, mode) {
+  if (!value) return value;
+
+  return value
+    .replace(/\bwhite\b/gi, () => mapTibyanColor("#ffffff", mode))
+    .replace(/\bblack\b/gi, () => mapTibyanColor("#000000", mode))
+    .replace(
+      /#[0-9a-f]{3,8}\b|rgba?\(\s*[\d.]+[,\s]+[\d.]+[,\s]+[\d.]+(?:\s*[,/]\s*[\d.]+)?\s*\)/gi,
+      (match) => mapTibyanColor(match, mode)
+    );
+}
+
+const TIBYAN_THEME_PROPERTIES = {
+  background: "background",
+  "background-color": "background",
+  color: "text",
+  "border-color": "border",
+  "border-top-color": "border",
+  "border-right-color": "border",
+  "border-bottom-color": "border",
+  "border-left-color": "border",
+  "outline-color": "border",
+};
+
+function processTibyanStyleDeclaration(style, dark) {
+  if (!style) return;
+
+  let saved = tibyanCssOriginals.get(style);
+
+  if (!saved) {
+    saved = new Map();
+    tibyanCssOriginals.set(style, saved);
+  }
+
+  Object.entries(TIBYAN_THEME_PROPERTIES).forEach(([property, mode]) => {
+    const current = style.getPropertyValue(property);
+    if (!current && !saved.has(property)) return;
+
+    if (!saved.has(property) && current) {
+      saved.set(property, {
+        value: current,
+        priority: style.getPropertyPriority(property),
+      });
+    }
+
+    const original = saved.get(property);
+    if (!original) return;
+
+    if (dark) {
+      style.setProperty(
+        property,
+        transformTibyanCssValue(original.value, mode),
+        original.priority
+      );
+    } else {
+      style.setProperty(property, original.value, original.priority);
+    }
+  });
+}
+
+function processTibyanCssRules(rules, dark) {
+  if (!rules) return;
+
+  for (const rule of Array.from(rules)) {
+    try {
+      if (rule.selectorText && rule.style) {
+        const selector = rule.selectorText;
+
+        const isThemeSpecificRule =
+          selector.includes('data-tibyan-theme="dark"') ||
+          selector.includes('data-tibyan-theme="light"') ||
+          selector.includes(".tibyan-theme-dark") ||
+          selector.includes(".tibyan-theme-light");
+
+        /*
+          الشريط العلوي والسفلي لهما ثيم صريح أدناه.
+          لا نسمح للمحوّل العام بتعديل قواعدهما حتى لا يعلق
+          أحدهما على الوضع الداكن بعد العودة للوضع النهاري.
+        */
+        const isSharedNavigationRule =
+          selector.includes(".home-icon-topbar") ||
+          selector.includes(".tibyan-shared-header") ||
+          selector.includes(".home-brand-") ||
+          selector.includes(".home-settings-button") ||
+          selector.includes(".tibyan-header-ai-status") ||
+          selector.includes(".tibyan-ai-ready-hint") ||
+          selector.includes(".tibyan-luxury-dock") ||
+          selector.includes(".tibyan-dock-");
+
+        if (isThemeSpecificRule || isSharedNavigationRule) {
+          continue;
         }
-      />
 
-      {/* صفحات الحساب دون الشريط الداخلي */}
-      <Route
-        path="/login"
-        element={<LoginPage />}
-      />
+        processTibyanStyleDeclaration(rule.style, dark);
+      } else if (rule.cssRules) {
+        processTibyanCssRules(rule.cssRules, dark);
+      }
+    } catch {
+      // بعض أوراق الأنماط الخارجية تمنع الوصول إلى cssRules.
+    }
+  }
+}
 
-      <Route
-        path="/signup"
-        element={<SignupPage />}
-      />
+function applyTibyanThemeToAllStyles(dark) {
+  for (const sheet of Array.from(document.styleSheets || [])) {
+    const owner = sheet.ownerNode;
+    if (owner?.dataset?.tibyanGlobalControl === "true") continue;
 
-      <Route
-        path="/register"
-        element={
-          <Navigate
-            to="/signup"
-            replace
-          />
-        }
-      />
+    try {
+      processTibyanCssRules(sheet.cssRules, dark);
+    } catch {
+      // نتجاوز أوراق الأنماط غير المتاحة ونبقي التطبيق يعمل.
+    }
+  }
+}
 
-      {/* الصفحة الرئيسية بشريطها الخاص */}
-      <Route
-        path="/home"
-        element={<HomePage />}
-      />
+function setTibyanDataSaver(root, enabled) {
+  if (!root) return;
 
-      {/* إعدادات تبيان - صفحة مستقلة */}
-      <Route
-        path="/main/settings"
-        element={<TibyanSettings />}
-      />
+  root.querySelectorAll?.("img").forEach((img) => {
+    if (enabled) {
+      img.loading = "lazy";
+      img.decoding = "async";
+    }
+  });
 
+  root.querySelectorAll?.("video").forEach((video) => {
+    if (enabled) {
+      video.preload = "none";
+    }
+  });
+}
 
-      {/* منظومة الطبيب المتكاملة */}
-      <Route path="/doctor" element={<DoctorLayout />}>
-        <Route index element={<Navigate to="dashboard" replace />} />
-        <Route path="dashboard" element={<DoctorDashboard />} />
-        <Route path="consultations" element={<DoctorConsultations />} />
-        <Route path="consultations/:id" element={<DoctorConsultationDetail />} />
-        <Route path="patients" element={<DoctorPatients />} />
-        <Route path="patients/:id" element={<DoctorPatientDetail />} />
-        <Route path="appointments" element={<DoctorAppointments />} />
-        <Route path="diseases" element={<DoctorDiseases />} />
-        <Route path="messages" element={<DoctorMessages />} />
-        <Route path="messages/:id" element={<DoctorChat />} />
-        <Route path="notifications" element={<DoctorNotifications />} />
-        <Route path="settings" element={<DoctorSettings />} />
-      </Route>
+function isTibyanArabic(value) {
+  return /[\u0600-\u06FF]/.test(value || "");
+}
 
-      {/* الصيدلية */}
-      <Route
-        path="/main/pharmacy"
-        element={<PharmacyPage />}
-      />
+function isTibyanTranslationExcluded(element, pathname) {
+  if (!element) return true;
 
-      {/* منظومة إدارة الصيدلية الخاصة بحساب الصيدلي */}
-      <Route path="/pharmacy" element={<PharmacyLayout />}>
-        <Route index element={<Navigate to="dashboard" replace />} />
-        <Route path="dashboard" element={<PharmacyDashboard />} />
-        <Route path="orders" element={<PharmacyOrders />} />
-        <Route path="orders/:id" element={<PharmacyOrderDetail />} />
-        <Route path="prescriptions" element={<PharmacyPrescriptions />} />
-        <Route path="inventory" element={<PharmacyInventory />} />
-        <Route path="consultations" element={<PharmacyConsultations />} />
-        <Route path="messages" element={<PharmacyMessages />} />
-        <Route path="messages/:id" element={<PharmacyMessages />} />
-        <Route path="notifications" element={<PharmacyNotifications />} />
-        <Route path="reports" element={<PharmacyReports />} />
-        <Route path="settings" element={<PharmacySettings />} />
-      </Route>
+  if (pathname === "/main/labs" || pathname === "/labs") {
+    return true;
+  }
 
-      <Route
-        path="/saidalia"
-        element={
-          <Navigate
-            to="/main/pharmacy"
-            replace
-          />
-        }
-      />
-
-      {/* التغذية العلاجية */}
-      <Route
-        path="/main/scans"
-        element={<NutritionPage />}
-      />
-
-      <Route
-        path="/nutrition"
-        element={
-          <Navigate
-            to="/main/scans"
-            replace
-          />
-        }
-      />
-
-      <Route
-        path="/taghthia"
-        element={
-          <Navigate
-            to="/main/scans"
-            replace
-          />
-        }
-      />
-
-      {/* الفحوصات والمختبرات */}
-      <Route path="/main/labs" element={<LabsPage />} />
-
-      <Route
-        path="/labs"
-        element={
-          <Navigate
-            to="/main/labs"
-            replace
-          />
-        }
-      />
-
-      <Route
-        path="/fahosat"
-        element={
-          <Navigate
-            to="/main/labs"
-            replace
-          />
-        }
-      />
-
-      {/* الاستشارات والمواعيد */}
-      <Route
-        path="/main/consultations"
-        element={<ConsultationsPage />}
-      />
-
-      <Route
-        path="/consultations"
-        element={
-          <Navigate
-            to="/main/consultations"
-            replace
-          />
-        }
-      />
-
-      <Route
-        path="/istisharat"
-        element={
-          <Navigate
-            to="/main/consultations"
-            replace
-          />
-        }
-      />
-
-      {/* المواعيد */}
-      <Route
-        path="/main/appointments"
-        element={
-          <PlaceholderPage
-              title="المواعيد"
-              description="إدارة مواعيدك الصحية القادمة والسابقة."
-            />
-        }
-      />
-
-      <Route
-        path="/appointments"
-        element={
-          <Navigate
-            to="/main/appointments"
-            replace
-          />
-        }
-      />
-
-      {/* الملف الصحي */}
-      <Route
-        path="/main/medical-record"
-        element={
-          <PlaceholderPage
-              title="الملف الصحي"
-              description="عرض معلوماتك الصحية وتقاريرك الطبية."
-            />
-        }
-      />
-
-      <Route
-        path="/medical-record"
-        element={
-          <Navigate
-            to="/main/medical-record"
-            replace
-          />
-        }
-      />
-
-      {/* مساعد تبيان الذكي */}
-      <Route
-        path="/main/ai"
-        element={
-          <PlaceholderPage
-              title="مساعد تبيان الذكي"
-              description="مساعد صحي ذكي للإرشاد وتنظيم المعلومات الصحية."
-            />
-        }
-      />
-
-      <Route
-        path="/ai"
-        element={
-          <Navigate
-            to="/main/ai"
-            replace
-          />
-        }
-      />
-
-      {/* الإشعارات */}
-      <Route
-        path="/main/notifications"
-        element={
-          <PlaceholderPage
-              title="الإشعارات"
-              description="متابعة التنبيهات والمواعيد والتحديثات الصحية."
-            />
-        }
-      />
-
-      <Route
-        path="/notifications"
-        element={
-          <Navigate
-            to="/main/notifications"
-            replace
-          />
-        }
-      />
-
-
-      {/* استعادة كلمة المرور */}
-      <Route
-        path="/forgot-password"
-        element={
-          <PlaceholderPage
-            title="نسيت كلمة المرور"
-            description="أدخل بريدك الإلكتروني لاستعادة حسابك."
-          />
-        }
-      />
-
-      <Route
-        path="/reset-password"
-        element={
-          <PlaceholderPage
-            title="إعادة تعيين كلمة المرور"
-            description="أنشئ كلمة مرور جديدة لحسابك."
-          />
-        }
-      />
-
-      {/* أي رابط غير موجود */}
-      <Route
-        path="*"
-        element={
-          <Navigate
-            to="/login"
-            replace
-          />
-        }
-      />
-    </Routes>
+  return Boolean(
+    element.closest?.(
+      "script,style,code,pre,svg,canvas,[contenteditable='true'],[data-tibyan-no-translate='true'],.lab,.labs-page,.labsPage"
+    )
   );
 }
+
+async function prepareTibyanTranslator(
+  language,
+  translatorRef,
+  onProgress
+) {
+  if (language === "ar") {
+    return { ok: true, translator: null, availability: "available" };
+  }
+
+  if (!("Translator" in globalThis)) {
+    return {
+      ok: false,
+      translator: null,
+      availability: "unsupported",
+      reason: "translator-api-unavailable",
+    };
+  }
+
+  if (
+    translatorRef.current?.language === language &&
+    translatorRef.current?.translator
+  ) {
+    onProgress?.(1);
+    return {
+      ok: true,
+      translator: translatorRef.current.translator,
+      availability: "available",
+    };
+  }
+
+  try {
+    const options = {
+      sourceLanguage: "ar",
+      targetLanguage: language,
+    };
+
+    const availability =
+      await globalThis.Translator.availability(options);
+
+    if (availability === "unavailable") {
+      return {
+        ok: false,
+        translator: null,
+        availability,
+        reason: "language-pair-unavailable",
+      };
+    }
+
+    /*
+      مهم: إنشاء المترجم يتم من ضغطة المستخدم في صفحة الإعدادات
+      عند أول استخدام، حتى يسمح Chrome بتنزيل حزمة اللغة.
+    */
+    const translator = await globalThis.Translator.create({
+      ...options,
+      monitor(monitor) {
+        monitor.addEventListener("downloadprogress", (event) => {
+          const progress = Math.max(
+            0,
+            Math.min(1, Number(event.loaded) || 0)
+          );
+          onProgress?.(progress);
+
+          window.dispatchEvent(
+            new CustomEvent("tibyan:translation-progress", {
+              detail: {
+                language,
+                progress,
+              },
+            })
+          );
+        });
+      },
+    });
+
+    translatorRef.current?.translator?.destroy?.();
+
+    translatorRef.current = {
+      language,
+      translator,
+    };
+
+    onProgress?.(1);
+
+    window.dispatchEvent(
+      new CustomEvent("tibyan:translation-ready", {
+        detail: { language },
+      })
+    );
+
+    return {
+      ok: true,
+      translator,
+      availability,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      translator: null,
+      availability: "error",
+      reason: error?.message || "translator-create-failed",
+    };
+  }
+}
+
+async function translateTibyanValue(value, language, translatorRef) {
+  const trimmed = value.trim();
+  if (!trimmed || !isTibyanArabic(trimmed) || language === "ar") {
+    return value;
+  }
+
+  const exact = TIBYAN_COMMON_TEXT[language]?.[trimmed];
+  if (exact) return value.replace(trimmed, exact);
+
+  const translator =
+    translatorRef.current?.language === language
+      ? translatorRef.current.translator
+      : null;
+
+  if (!translator || trimmed.length > 180) return value;
+
+  try {
+    const translated = await translator.translate(trimmed);
+    return translated ? value.replace(trimmed, translated) : value;
+  } catch {
+    return value;
+  }
+}
+
+async function translateTibyanTree(root, language, pathname, translatorRef) {
+  if (!root || isTibyanTranslationExcluded(root, pathname)) return;
+
+  const walker = document.createTreeWalker(
+    root,
+    NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        const parent = node.parentElement;
+        if (
+          !parent ||
+          isTibyanTranslationExcluded(parent, pathname) ||
+          !node.nodeValue?.trim()
+        ) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    }
+  );
+
+  const nodes = [];
+  let node;
+
+  while ((node = walker.nextNode())) nodes.push(node);
+
+  for (const textNode of nodes) {
+    if (!tibyanOriginalText.has(textNode) && isTibyanArabic(textNode.nodeValue)) {
+      tibyanOriginalText.set(textNode, textNode.nodeValue);
+    }
+
+    const original = tibyanOriginalText.get(textNode);
+    if (!original) continue;
+
+    if (language === "ar") {
+      if (textNode.nodeValue !== original) textNode.nodeValue = original;
+      continue;
+    }
+
+    const translated = await translateTibyanValue(
+      original,
+      language,
+      translatorRef
+    );
+
+    if (textNode.isConnected && textNode.nodeValue !== translated) {
+      textNode.nodeValue = translated;
+    }
+  }
+
+  root.querySelectorAll?.("[placeholder],[title],[aria-label]").forEach(
+    async (element) => {
+      if (isTibyanTranslationExcluded(element, pathname)) return;
+
+      let originalAttrs = tibyanOriginalAttrs.get(element);
+      if (!originalAttrs) {
+        originalAttrs = {};
+        tibyanOriginalAttrs.set(element, originalAttrs);
+      }
+
+      for (const attr of ["placeholder", "title", "aria-label"]) {
+        const current = element.getAttribute(attr);
+        if (!current) continue;
+
+        if (!(attr in originalAttrs) && isTibyanArabic(current)) {
+          originalAttrs[attr] = current;
+        }
+
+        const original = originalAttrs[attr];
+        if (!original) continue;
+
+        if (language === "ar") {
+          element.setAttribute(attr, original);
+        } else {
+          element.setAttribute(
+            attr,
+            await translateTibyanValue(original, language, translatorRef)
+          );
+        }
+      }
+    }
+  );
+}
+
+async function applyTibyanLanguageToApplication(
+  language,
+  pathname,
+  translatorRef,
+  onProgress
+) {
+  const appRoot = document.getElementById("root");
+  if (!appRoot) return { ok: false, reason: "root-not-found" };
+
+  /*
+    صفحة الفحوصات عربية دائماً حسب الطلب.
+  */
+  if (pathname === "/main/labs" || pathname === "/labs") {
+    const labs =
+      document.querySelector(".lab,.labs-page,.labsPage") || appRoot;
+    labs.setAttribute?.("lang", "ar");
+    labs.setAttribute?.("dir", "rtl");
+    return { ok: true, labsArabic: true };
+  }
+
+  if (language === "ar") {
+    await translateTibyanTree(
+      appRoot,
+      "ar",
+      pathname,
+      translatorRef
+    );
+    return { ok: true };
+  }
+
+  const prepared = await prepareTibyanTranslator(
+    language,
+    translatorRef,
+    onProgress
+  );
+
+  /*
+    إذا تعذر مترجم Chrome لا ندّعي أن الصفحة مترجمة بالكامل.
+    يبقى القاموس المركزي للنصوص الشائعة احتياطياً.
+  */
+  await translateTibyanTree(
+    appRoot,
+    language,
+    pathname,
+    translatorRef
+  );
+
+  return prepared;
+}
+
+function GlobalTibyanSettings({ pathname }) {
+  const [settings, setSettings] = useState(readTibyanSettings);
+  const [privacyLocked, setPrivacyLocked] = useState(false);
+  const translatorRef = useRef(null);
+  const mutationTimerRef = useRef(null);
+
+  /*
+    صفحة الإعدادات تستدعي هذه الدالة مباشرة من ضغطة المستخدم.
+    هذا مهم لأن Chrome قد يطلب تفاعل المستخدم لتنزيل حزمة اللغة.
+  */
+  useEffect(() => {
+    window.__TIBYAN_PREPARE_LANGUAGE__ = async (
+      language,
+      onProgress
+    ) => {
+      const result = await prepareTibyanTranslator(
+        language,
+        translatorRef,
+        onProgress
+      );
+
+      if (result.ok || language === "ar") {
+        await applyTibyanLanguageToApplication(
+          language,
+          pathname,
+          translatorRef,
+          onProgress
+        );
+      }
+
+      return result;
+    };
+
+    return () => {
+      delete window.__TIBYAN_PREPARE_LANGUAGE__;
+    };
+  }, [pathname]);
+
+  useEffect(() => {
+    const onSettingsChanged = (event) => {
+      const next = {
+        ...TIBYAN_DEFAULT_SETTINGS,
+        ...(event.detail || readTibyanSettings()),
+      };
+
+      if (next.language !== "ar") {
+        void prepareTibyanTranslator(
+          next.language,
+          translatorRef
+        );
+      }
+
+      setSettings(next);
+    };
+
+    const onStorage = (event) => {
+      if (!event.key || event.key === TIBYAN_SETTINGS_KEY) {
+        setSettings(readTibyanSettings());
+      }
+    };
+
+    window.addEventListener("tibyan:settings-changed", onSettingsChanged);
+    window.addEventListener("storage", onStorage);
+
+    return () => {
+      window.removeEventListener("tibyan:settings-changed", onSettingsChanged);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    applyTibyanRootSettings(settings, pathname);
+
+    const dark = resolveTibyanTheme(settings) === "dark";
+
+    requestAnimationFrame(() => {
+      applyTibyanThemeToAllStyles(dark);
+
+      const appRoot = document.getElementById("root");
+      setTibyanDataSaver(appRoot, Boolean(settings.dataSaver));
+
+      void applyTibyanLanguageToApplication(
+        settings.language || "ar",
+        pathname,
+        translatorRef
+      );
+    });
+
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+
+    const onSystemTheme = () => {
+      if (settings.theme !== "system") return;
+      applyTibyanRootSettings(settings, pathname);
+      applyTibyanThemeToAllStyles(
+        resolveTibyanTheme(settings) === "dark"
+      );
+    };
+
+    media?.addEventListener?.("change", onSystemTheme);
+    media?.addListener?.(onSystemTheme);
+
+    return () => {
+      media?.removeEventListener?.("change", onSystemTheme);
+      media?.removeListener?.(onSystemTheme);
+    };
+  }, [settings, pathname]);
+
+  useEffect(() => {
+    const appRoot = document.getElementById("root");
+    if (!appRoot) return undefined;
+
+    const refresh = () => {
+      if (mutationTimerRef.current) {
+        window.clearTimeout(mutationTimerRef.current);
+      }
+
+      mutationTimerRef.current = window.setTimeout(() => {
+        const dark = resolveTibyanTheme(settings) === "dark";
+        applyTibyanThemeToAllStyles(dark);
+        setTibyanDataSaver(appRoot, Boolean(settings.dataSaver));
+
+        void applyTibyanLanguageToApplication(
+          settings.language || "ar",
+          pathname,
+          translatorRef
+        );
+      }, 60);
+    };
+
+    const rootObserver = new MutationObserver(refresh);
+    rootObserver.observe(appRoot, {
+      childList: true,
+      subtree: true,
+    });
+
+    const headObserver = new MutationObserver(refresh);
+    if (document.head) {
+      headObserver.observe(document.head, {
+        childList: true,
+        subtree: true,
+      });
+    }
+
+    return () => {
+      rootObserver.disconnect();
+      headObserver.disconnect();
+      if (mutationTimerRef.current) {
+        window.clearTimeout(mutationTimerRef.current);
+      }
+    };
+  }, [settings, pathname]);
+
+  useEffect(() => {
+    if (!settings.lockOnBackground) {
+      setPrivacyLocked(false);
+      return undefined;
+    }
+
+    let leftApp = false;
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        leftApp = true;
+      } else if (leftApp) {
+        setPrivacyLocked(true);
+        leftApp = false;
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [settings.lockOnBackground]);
+
+  return (
+    <>
+      {privacyLocked && (
+        <div className="tibyan-global-privacy-lock">
+          <div>
+            <strong>تبيان محمي</strong>
+            <small>تم إخفاء محتوى التطبيق لحماية خصوصيتك.</small>
+            <button type="button" onClick={() => setPrivacyLocked(false)}>
+              متابعة
+            </button>
+          </div>
+        </div>
+      )}
+
+      <style data-tibyan-global-control="true">{`
+        html[data-tibyan-theme="dark"],
+        html[data-tibyan-theme="dark"] body,
+        html[data-tibyan-theme="dark"] #root {
+          min-height: 100%;
+          background: #071521 !important;
+          color-scheme: dark;
+        }
+
+
+        /* ===== الشريط العلوي: نهاري / ليلي بشكل صريح ===== */
+        html[data-tibyan-theme="light"] .home-icon-topbar,
+        html[data-tibyan-theme="light"] .tibyan-shared-header {
+          background: rgba(255,255,255,.97) !important;
+          border-color: rgba(7,92,145,.12) !important;
+          box-shadow: 0 14px 36px rgba(3,66,112,.13) !important;
+          color: #315f7a !important;
+        }
+
+        html[data-tibyan-theme="light"] .home-brand-copy strong {
+          color: #075dab !important;
+        }
+
+        html[data-tibyan-theme="light"] .home-brand-copy small {
+          color: #59a0ae !important;
+        }
+
+        html[data-tibyan-theme="light"] .home-settings-button,
+        html[data-tibyan-theme="light"] .tibyan-shared-header .home-nav-icon {
+          color: #0876d9 !important;
+          background: transparent !important;
+        }
+
+        html[data-tibyan-theme="light"] .tibyan-ai-ready-hint {
+          color: #0869ad !important;
+          background: rgba(255,255,255,.99) !important;
+          border-color: rgba(8,118,217,.11) !important;
+        }
+
+        html[data-tibyan-theme="dark"] .home-icon-topbar,
+        html[data-tibyan-theme="dark"] .tibyan-shared-header {
+          background: rgba(8,28,45,.97) !important;
+          border-color: rgba(112,223,234,.15) !important;
+          box-shadow: 0 14px 36px rgba(0,0,0,.30) !important;
+          color: #dff4ff !important;
+        }
+
+        html[data-tibyan-theme="dark"] .home-brand-copy strong {
+          color: #e7f7ff !important;
+        }
+
+        html[data-tibyan-theme="dark"] .home-brand-copy small {
+          color: #76b8c2 !important;
+        }
+
+        html[data-tibyan-theme="dark"] .home-settings-button,
+        html[data-tibyan-theme="dark"] .tibyan-shared-header .home-nav-icon {
+          color: #62d8ec !important;
+          background: transparent !important;
+        }
+
+        html[data-tibyan-theme="dark"] .tibyan-ai-ready-hint {
+          color: #dff7ff !important;
+          background: rgba(7,28,44,.98) !important;
+          border-color: rgba(112,223,234,.15) !important;
+          box-shadow: 0 2px 8px rgba(0,0,0,.24) !important;
+        }
+
+        html[dir="ltr"] .tibyan-shared-header,
+        html[dir="ltr"] .home-icon-topbar {
+          direction: ltr !important;
+        }
+
+        html[dir="ltr"] .home-brand-button {
+          text-align: left !important;
+        }
+
+        /* ===== الشريط السفلي أيضاً يتبع الثيم واللغة ===== */
+        html[data-tibyan-theme="light"] .tibyan-dock-frame {
+          background:
+            linear-gradient(135deg,rgba(255,255,255,.97),rgba(246,252,255,.91)),
+            radial-gradient(circle at 50% -20%,rgba(18,183,189,.16),transparent 45%) !important;
+          border-color: rgba(255,255,255,.96) !important;
+          color: #547c95 !important;
+        }
+
+        html[data-tibyan-theme="dark"] .tibyan-dock-frame {
+          background:
+            linear-gradient(135deg,rgba(12,34,49,.97),rgba(8,27,42,.95)),
+            radial-gradient(circle at 50% -20%,rgba(18,183,189,.13),transparent 45%) !important;
+          border-color: rgba(112,223,234,.13) !important;
+          box-shadow:
+            0 24px 60px rgba(0,0,0,.32),
+            inset 0 1px 0 rgba(255,255,255,.035) !important;
+        }
+
+        html[data-tibyan-theme="dark"] .tibyan-dock-item {
+          color: #8eafbf !important;
+        }
+
+        html[data-tibyan-theme="dark"] .tibyan-dock-item.is-active,
+        html[data-tibyan-theme="dark"] .tibyan-dock-item.is-featured {
+          color: var(--dock-accent) !important;
+        }
+
+        html[data-tibyan-theme="dark"] .tibyan-dock-icon-shell {
+          background: linear-gradient(145deg,#102f42,#0b2230) !important;
+          border-color: rgba(112,223,234,.12) !important;
+        }
+
+        html[data-tibyan-theme="dark"]
+          .tibyan-dock-item.is-featured
+          .tibyan-dock-icon-shell {
+          background:
+            radial-gradient(circle at 42% 32%,#173e50 0 36%,#102f42 72%,#0c2936 100%) !important;
+          border-color: rgba(112,223,234,.14) !important;
+        }
+
+        html[data-tibyan-theme="dark"] .tibyan-dock-tooltip {
+          background: rgba(12,34,49,.98) !important;
+          border-color: rgba(112,223,234,.12) !important;
+          color: #dceef5 !important;
+        }
+
+        html[dir="ltr"] .tibyan-luxury-dock,
+        html[dir="ltr"] .tibyan-dock-grid {
+          direction: ltr !important;
+        }
+
+        html[data-tibyan-theme="dark"] input,
+        html[data-tibyan-theme="dark"] textarea,
+        html[data-tibyan-theme="dark"] select {
+          background-color: #0d2534 !important;
+          color: #e8f3f7 !important;
+          border-color: rgba(129,216,236,.14) !important;
+          caret-color: #4aaeff;
+        }
+
+        html[data-tibyan-theme="dark"] input::placeholder,
+        html[data-tibyan-theme="dark"] textarea::placeholder {
+          color: #7898a8 !important;
+          opacity: 1;
+        }
+
+        html.tibyan-text-large #root
+          :where(p,li,label,small,button,input,textarea,select,a) {
+          font-size: max(1em, 15px) !important;
+          line-height: 1.7;
+        }
+
+        html.tibyan-high-contrast #root {
+          filter: contrast(1.08) saturate(1.04);
+        }
+
+        html.tibyan-reduced-motion *,
+        html.tibyan-reduced-motion *::before,
+        html.tibyan-reduced-motion *::after {
+          animation-duration: .001ms !important;
+          animation-delay: 0ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: .001ms !important;
+          scroll-behavior: auto !important;
+        }
+
+        html.tibyan-hide-sensitive-preview
+          :where(
+            [data-tibyan-sensitive-preview="true"],
+            [class*="sensitive-preview" i]
+          ) {
+          filter: blur(9px) !important;
+          user-select: none !important;
+        }
+
+        html[data-tibyan-route="/main/labs"] #root,
+        html[data-tibyan-route="/labs"] #root {
+          direction: rtl !important;
+        }
+
+        .tibyan-global-privacy-lock {
+          position: fixed;
+          inset: 0;
+          z-index: 2147483646;
+          display: grid;
+          place-items: center;
+          padding: 18px;
+          direction: rtl;
+          background: rgba(5,21,33,.88);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
+        }
+
+        .tibyan-global-privacy-lock > div {
+          width: min(100%, 360px);
+          display: grid;
+          gap: 10px;
+          justify-items: center;
+          padding: 26px 20px;
+          border: 1px solid rgba(126,211,232,.14);
+          border-radius: 22px;
+          background: #102b3c;
+          color: #e8f3f7;
+          text-align: center;
+          box-shadow: 0 24px 70px rgba(0,0,0,.32);
+        }
+
+        .tibyan-global-privacy-lock strong {
+          font-size: 18px;
+        }
+
+        .tibyan-global-privacy-lock small {
+          color: #91adbb;
+          line-height: 1.8;
+        }
+
+        .tibyan-global-privacy-lock button {
+          min-width: 120px;
+          min-height: 42px;
+          border: 0;
+          border-radius: 12px;
+          background: linear-gradient(135deg,#0876d9,#0aa9ba);
+          color: #fff;
+          font: inherit;
+          font-weight: 900;
+          cursor: pointer;
+        }
+      `}</style>
+    </>
+  );
+}
+
 
 /* =========================================================
    التطبيق
@@ -513,18 +1438,33 @@ function AppContent() {
     "/forgot-password",
     "/reset-password",
     "/main/settings",
+    "/admin/login",
   ].includes(location.pathname)
     || location.pathname.startsWith("/doctor/")
+    || location.pathname === "/admin"
+    || location.pathname.startsWith("/admin/")
     || location.pathname === "/pharmacy"
-    || location.pathname.startsWith("/pharmacy/");
+    || location.pathname.startsWith("/pharmacy/")
+    || location.pathname === "/clinic" || location.pathname.startsWith("/clinic/")
+    || location.pathname === "/laboratory" || location.pathname.startsWith("/laboratory/");
 
   return (
     <>
-      <Suspense fallback={null}>
-        <AppRoutes />
-      </Suspense>
+      <GlobalTibyanSettings pathname={location.pathname} />
 
-      {!hideBottomNavigation && <BottomNavigation />}
+      <TibyanErrorBoundary key={location.pathname}>
+        <Suspense
+          fallback={
+            <div dir="rtl" style={{ minHeight: '45vh', display: 'grid', placeItems: 'center', color: '#60778b', fontFamily: 'inherit' }}>
+              جارٍ تحميل تبيان...
+            </div>
+          }
+        >
+          <PortalRoutes />
+        </Suspense>
+      </TibyanErrorBoundary>
+
+      {BottomNavigation && !hideBottomNavigation && <Suspense fallback={null}><BottomNavigation /></Suspense>}
 
       <RouteTransition />
 
@@ -1001,8 +1941,12 @@ function AppContent() {
   );
 }
 
+function AccountSurface() {
+  const { userId } = useNotifications();
+  return <AppContent key={userId || 'signed-out'} />;
+}
 function App() {
-  return <AppContent />;
+  return <NotificationsProvider><AccountSurface /></NotificationsProvider>;
 }
 
 export default App;

@@ -1,5 +1,6 @@
+import { NotificationBell } from '../followup/Notifications.js';
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import TibyanAI from "./TibyanAI";
 
 const SETTINGS_STORAGE_KEY = "tibyan-app-settings-v1";
@@ -17,6 +18,31 @@ const DEFAULT_SETTINGS = {
 };
 
 const LANGUAGE_DIRECTIONS = { ar: "rtl", en: "ltr", fr: "ltr", es: "ltr", de: "ltr", tr: "ltr", zh: "ltr" };
+
+const PATIENT_DESKTOP_NAV_ITEMS = [
+  { id: "home", label: "الرئيسية", href: "/home" },
+  { id: "labs", label: "الفحوصات", href: "/main/labs" },
+  { id: "nutrition", label: "التغذية", href: "/main/scans" },
+  { id: "pharmacy", label: "الصيدلية", href: "/main/pharmacy" },
+  { id: "consultations", label: "الاستشارات", href: "/main/consultations" },
+];
+
+function PatientTopNavIcon({ id }) {
+  if (id === "labs") {
+    return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M9 3h6M10 3v6l-5.3 8.8A2 2 0 0 0 6.4 21h11.2a2 2 0 0 0 1.7-3.2L14 9V3"/><path d="M7.5 16h9M10 13h4"/></svg>;
+  }
+  if (id === "nutrition") {
+    return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 11h16a8 8 0 0 1-16 0Z"/><path d="M8 7c1.5-2 3.5-2 5-4M14 8c1-1.8 2.8-2.2 4-3.5M7 19h10"/></svg>;
+  }
+  if (id === "pharmacy") {
+    return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m8.5 4.5 11 11a4.24 4.24 0 0 1-6 6l-11-11a4.24 4.24 0 1 1 6-6Z"/><path d="m7 15 8-8"/></svg>;
+  }
+  if (id === "consultations") {
+    return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M7 3v3M17 3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1Z"/><path d="M8 13h3v3H8zM14 13h2M14 16h2"/></svg>;
+  }
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10M9 20v-6h6v6"/></svg>;
+}
+
 
 function readSavedSettings() {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
@@ -313,6 +339,7 @@ export function TibyanLogo({ className = "" }) {
  */
 export default function TibyanHeader({ homePath = "/home", settingsPath = "/main/settings", reserveSpace = true }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [aiMoving, setAiMoving] = useState(false);
   const [aiResting, setAiResting] = useState(false);
   const aiStatusRef = useRef(null);
@@ -377,6 +404,11 @@ export default function TibyanHeader({ homePath = "/home", settingsPath = "/main
     };
   }, []);
 
+  const isPatientNavActive = (item) => {
+    if (item.id === "home") return ["/", "/home", "/main"].includes(location.pathname);
+    return location.pathname.startsWith(item.href);
+  };
+
   return (
     <>
       <header dir="rtl" className="tibyan-shared-header home-icon-topbar" aria-label="التنقل الرئيسي">
@@ -384,7 +416,34 @@ export default function TibyanHeader({ homePath = "/home", settingsPath = "/main
           <span className="home-brand-logo"><TibyanLogo /></span>
           <span className="home-brand-copy"><strong>تبيان</strong><small>صحتك أوضح</small></span>
         </button>
+
+        <nav className="tibyan-desktop-patient-nav" aria-label="أقسام المريض">
+          {PATIENT_DESKTOP_NAV_ITEMS.map((item) => {
+            const active = isPatientNavActive(item);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`tibyan-desktop-nav-item${active ? " is-active" : ""}`}
+                onClick={() => {
+                  if (item.id === "home" && active) {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                    return;
+                  }
+                  navigate(item.href);
+                }}
+                aria-current={active ? "page" : undefined}
+                title={item.label}
+              >
+                <span className="tibyan-desktop-nav-icon"><PatientTopNavIcon id={item.id} /></span>
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
         <div className="home-top-actions">
+          <NotificationBell />
           <div
             ref={aiStatusRef}
             className={`tibyan-header-ai-status ${aiMoving ? "tibyan-ai-is-moving" : "tibyan-ai-is-still"}${aiResting ? " tibyan-ai-resting" : ""}`}
@@ -422,12 +481,19 @@ export default function TibyanHeader({ homePath = "/home", settingsPath = "/main
       <style>{`
         body.tibyan-shared-header-active .tibyan-header-wrap{display:none!important}
         .home-icon-topbar,.home-icon-topbar *{box-sizing:border-box}
-        .home-icon-topbar{position:fixed!important;top:6px!important;right:50%!important;z-index:100!important;width:min(calc(100% - 12px),1180px)!important;min-height:58px!important;margin:0!important;padding:6px 8px!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;direction:rtl;border:1px solid rgba(7,92,145,.12);border-radius:18px!important;background:rgba(255,255,255,.96)!important;box-shadow:0 14px 36px rgba(3,66,112,.13)!important;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);transform:translateX(50%)!important;font-family:var(--font-tibyan,"IBM Plex Sans Arabic"),Tahoma,Arial,sans-serif}
+        .home-icon-topbar{position:fixed!important;top:6px!important;right:50%!important;z-index:100!important;width:min(calc(100% - 20px),1380px)!important;min-height:58px!important;margin:0!important;padding:6px 8px!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;direction:rtl;border:1px solid rgba(7,92,145,.12);border-radius:18px!important;background:#fff!important;box-shadow:0 14px 36px rgba(3,66,112,.13)!important;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);transform:translateX(50%)!important;font-family:var(--font-tibyan,"IBM Plex Sans Arabic"),Tahoma,Arial,sans-serif}
         .home-icon-topbar button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
         .home-brand-button{width:auto;min-width:150px;height:56px;flex:0 0 auto;display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:4px 7px;border:0;border-radius:18px;background:transparent;text-align:right}
         .home-brand-logo{width:54px;height:54px;flex:0 0 54px;display:block;animation:homeHeaderLogoFloat 4.6s ease-in-out infinite}
         .home-brand-logo svg{width:100%;height:100%;display:block;overflow:visible;opacity:1;shape-rendering:geometricPrecision;text-rendering:geometricPrecision;vector-effect:non-scaling-stroke}
         .home-brand-copy{min-width:0;display:grid;gap:1px;line-height:1}.home-brand-copy strong{display:block;color:#075dab;font-size:20px;font-weight:900;line-height:1.15}.home-brand-copy small{color:#59a0ae;font-size:9px;font-weight:800}
+        .tibyan-desktop-patient-nav{min-width:0;flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px}
+        .tibyan-desktop-nav-item{position:relative;min-width:92px;height:48px;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 12px;border:1px solid transparent!important;border-radius:14px!important;background:transparent!important;color:#55748b;font:inherit;font-size:12px;font-weight:900;white-space:nowrap;box-shadow:none!important;transition:transform .18s ease,color .18s ease,background .18s ease,border-color .18s ease,box-shadow .18s ease!important}
+        .tibyan-desktop-nav-item:hover,.tibyan-desktop-nav-item:focus-visible{transform:translateY(-2px);color:#0876d9;background:#f5fbff!important;border-color:rgba(8,118,217,.09)!important;outline:none;box-shadow:0 8px 20px rgba(3,77,132,.07)!important}
+        .tibyan-desktop-nav-item.is-active{color:#0876d9;background:linear-gradient(135deg,rgba(8,118,217,.10),rgba(18,183,189,.08))!important;border-color:rgba(8,118,217,.13)!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,.7),0 8px 20px rgba(3,77,132,.07)!important}
+        .tibyan-desktop-nav-item.is-active::after{content:"";position:absolute;right:20%;left:20%;bottom:-1px;height:2px;border-radius:999px;background:linear-gradient(90deg,#0876d9,#12b7bd,#35c86f)}
+        .tibyan-desktop-nav-icon{width:24px;height:24px;display:grid;place-items:center;flex:0 0 24px;color:currentColor}
+        .tibyan-desktop-nav-icon svg{width:20px;height:20px;display:block}
         .home-top-actions{display:flex;align-items:center;gap:5px}
         .tibyan-shared-header .home-nav-icon{position:relative;width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;padding:0;border:0;border-radius:0;background:transparent;color:#0876d9;box-shadow:none;cursor:pointer;transition:transform .2s ease,color .2s ease,filter .2s ease;overflow:visible}
         .tibyan-shared-header .home-nav-icon svg{width:23px;height:23px}
@@ -454,10 +520,12 @@ export default function TibyanHeader({ homePath = "/home", settingsPath = "/main
         .home-settings-button svg{width:23px;height:23px;display:block;filter:drop-shadow(0 2px 3px rgba(3,77,132,.14))}
         .tibyan-shared-header-spacer{width:100%;height:76px;flex:0 0 76px;pointer-events:none}
         .home-brand-logo .tibyan-heartbeat{stroke-dasharray:260;stroke-dashoffset:260;animation:tibyanSharedHeartbeatTrace 4.2s linear infinite}.home-brand-logo .tibyan-leaf,.home-brand-logo .tibyan-head,.home-brand-logo .tibyan-blue-arc{animation:none}
-        html[data-tibyan-theme="dark"] .home-icon-topbar{border-color:rgb(243, 247, 249);background:rgba(8,28,45,.94)!important;box-shadow:0 14px 36px rgba(0,0,0,.28)!important}html[data-tibyan-theme="dark"] .home-brand-copy strong{color:#dff4ff}html[data-tibyan-theme="dark"] .home-brand-copy small{color:#76b8c2}html[data-tibyan-theme="dark"] .home-settings-button{background:transparent!important;color:#62d8ec!important;box-shadow:none!important}
+        html[data-tibyan-theme="dark"] .home-icon-topbar{border-color:rgba(233, 237, 239, 0.14);background:#fff!important;box-shadow:0 14px 36px rgba(0,0,0,.28)!important}html[data-tibyan-theme="dark"] .home-brand-copy strong{color:#dff4ff}html[data-tibyan-theme="dark"] .home-brand-copy small{color:#76b8c2}html[data-tibyan-theme="dark"] .home-settings-button{background:transparent!important;color:#62d8ec!important;box-shadow:none!important}html[data-tibyan-theme="dark"] .tibyan-desktop-nav-item{color:#58798f}html[data-tibyan-theme="dark"] .tibyan-desktop-nav-item.is-active{color:#0876d9}
         @keyframes homeHeaderLogoFloat{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-2px) rotate(.6deg)}}@keyframes tibyanSharedHeartbeatTrace{0%{stroke-dashoffset:260;opacity:.45}38%{stroke-dashoffset:0;opacity:1}72%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:-260;opacity:.45}}
         @keyframes tibyanAiThinkingDot{0%,100%{opacity:.24;transform:translateY(0) scale(.72)}40%{opacity:.95;transform:translateY(-1.1px) scale(1.08)}70%{opacity:.42;transform:translateY(-.45px) scale(.9)}}
-        @media (max-width:760px){.home-icon-topbar{width:calc(100% - 12px)!important}.home-brand-button{min-width:108px!important;height:42px!important;padding:2px!important;gap:7px!important}.home-brand-logo{width:36px!important;height:36px!important;flex:0 0 36px!important}.home-brand-copy strong{font-size:16px!important}.home-brand-copy small{font-size:7px!important}.tibyan-shared-header .home-nav-icon{width:40px;height:40px;flex-basis:40px}.tibyan-shared-header .home-nav-icon svg{width:21px;height:21px}.home-settings-button{width:40px;height:40px;flex-basis:40px}.home-settings-button svg{width:21px;height:21px}.tibyan-shared-header-spacer{height:70px;flex-basis:70px}}
+        @media (min-width:901px) and (max-width:1120px){.home-icon-topbar{width:calc(100% - 16px)!important}.home-brand-button{min-width:128px}.home-brand-logo{width:46px;height:46px;flex-basis:46px}.home-brand-copy strong{font-size:18px}.tibyan-desktop-patient-nav{gap:3px;padding-inline:5px}.tibyan-desktop-nav-item{min-width:78px;padding-inline:8px;font-size:11px;gap:5px}.tibyan-desktop-nav-icon{width:21px;height:21px;flex-basis:21px}.tibyan-desktop-nav-icon svg{width:18px;height:18px}}
+        @media (max-width:900px){.tibyan-desktop-patient-nav{display:none!important}}
+        @media (max-width:760px){.home-icon-topbar{width:calc(100% - 12px)!important}.home-brand-button{min-width:108px!important;height:42px!important;padding:2px!important;gap:7px!important}.home-brand-logo{width:36px!important;height:36px!important;flex:0 0 36px!important}.home-brand-copy strong{font-size:16px!important}.home-brand-copy small{font-size:7px!important}.tibyan-shared-header .home-nav-icon{width:40px;height:40px;flex-basis:40px}.tibyan-shared-header .home-nav-icon svg{width:21px;height:21px}.tibyan-header-ai-status{width:44px;height:44px;flex:0 0 44px;transform:translateY(-2px);scale:.92}.home-settings-button{width:40px;height:40px;flex-basis:40px}.home-settings-button svg{width:21px;height:21px}.tibyan-shared-header-spacer{height:70px;flex-basis:70px}}
         @media (max-width:390px){.home-brand-button{min-width:102px!important;gap:6px!important}.home-brand-logo{width:34px!important;height:34px!important;flex:0 0 34px!important}.home-brand-copy strong{font-size:15px!important}}
         @media (prefers-reduced-motion:reduce){.home-icon-topbar *,.home-icon-topbar *::before,.home-icon-topbar *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
       `}</style>

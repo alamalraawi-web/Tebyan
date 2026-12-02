@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import TibyanHeader from "../components/TibyanHeader";
+import { supabase } from "../lib/supabaseClient";
 
 
 function ArrowIcon(props) {
@@ -360,31 +361,36 @@ const DAILY_REPORT_CATEGORIES = [
   { id: "consultations", label: "الاستشارات والمواعيد", Icon: ConsultationIcon, accent: "#35b96f" },
 ];
 
-function readDailyReports() {
-  try {
-    const stored = JSON.parse(localStorage.getItem("tibyan-daily-reports") || "{}");
-    return DAILY_REPORT_CATEGORIES.reduce((result, category) => {
-      const item = stored?.[category.id] || {};
-      result[category.id] = {
-        count: Number.isFinite(Number(item.count)) ? Number(item.count) : 0,
-        completed: Number.isFinite(Number(item.completed)) ? Number(item.completed) : 0,
-        pending: Number.isFinite(Number(item.pending)) ? Number(item.pending) : 0,
-        updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : "",
-      };
-      return result;
-    }, {});
-  } catch {
-    return DAILY_REPORT_CATEGORIES.reduce((result, category) => {
-      result[category.id] = { count: 0, completed: 0, pending: 0, updatedAt: "" };
-      return result;
-    }, {});
+function emptyDailyReports() {
+  return DAILY_REPORT_CATEGORIES.reduce((result, category) => {
+    result[category.id] = { count: 0, completed: 0, pending: 0, updatedAt: '' };
+    return result;
+  }, {});
+}
+
+async function fetchDailyReports() {
+  const { data, error } = await supabase.rpc('get_my_home_summary', {
+    p_day: new Date().toISOString().slice(0, 10),
+  });
+  if (error) throw error;
+  const base = emptyDailyReports();
+  for (const category of DAILY_REPORT_CATEGORIES) {
+    const item = data?.[category.id] || {};
+    base[category.id] = {
+      count: Number(item.count || 0),
+      completed: Number(item.completed || 0),
+      pending: Number(item.pending || 0),
+      updatedAt: item.updatedAt ? new Date(item.updatedAt).toLocaleString('ar-SA') : '',
+    };
   }
+  return base;
 }
 
 export default function HomePage() {
   const navigate = useNavigate();
   const [stylesReady, setStylesReady] = useState(Boolean(window.tailwind));
-  const [dailyReports, setDailyReports] = useState(() => readDailyReports());
+  const [dailyReports, setDailyReports] = useState(() => emptyDailyReports());
+  const [reportsLoading, setReportsLoading] = useState(false);
   const [activeReport, setActiveReport] = useState("all");
 
   const dailyReportOverview = DAILY_REPORT_CATEGORIES.reduce(
@@ -401,6 +407,23 @@ export default function HomePage() {
   const dailyCompletionRate = dailyReportOverview.total > 0
     ? Math.min(100, Math.round((dailyReportOverview.completed / dailyReportOverview.total) * 100))
     : 0;
+
+  async function refreshDailyReports() {
+    setReportsLoading(true);
+    try {
+      const next = await fetchDailyReports();
+      setDailyReports(next);
+      window.__TIBYAN_HOME_SUMMARY__ = next;
+    } catch (error) {
+      console.error('تعذر تحميل ملخص الصفحة الرئيسية:', error);
+    } finally {
+      setReportsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshDailyReports();
+  }, []);
 
   useEffect(() => {
     document.title = "تبيان - الصفحة الرئيسية";
@@ -648,11 +671,12 @@ export default function HomePage() {
             <button
               type="button"
               className="daily-reports-refresh"
-              onClick={() => setDailyReports(readDailyReports())}
+              onClick={refreshDailyReports}
+              disabled={reportsLoading}
               title="تحديث بيانات التقارير"
             >
               <ReportIcon />
-              <span>تحديث التقارير</span>
+              <span>{reportsLoading ? "جارٍ التحديث..." : "تحديث التقارير"}</span>
               <small>جلب آخر البيانات</small>
             </button>
           </div>
@@ -746,8 +770,8 @@ export default function HomePage() {
           <div className="daily-reports-note">
             <span><ReportIcon /></span>
             <div>
-              <strong>جاهزة للربط المباشر</strong>
-              <p>تعتمد اللوحة حالياً على بيانات <code>tibyan-daily-reports</code>، ويمكن ربطها بقاعدة البيانات أو API دون تغيير الواجهة.</p>
+              <strong>متصلة بقاعدة بيانات تبيان</strong>
+              <p>تُقرأ مؤشرات اليوم مباشرة من Supabase بحسب حساب المريض الحالي.</p>
             </div>
           </div>
         </section>
