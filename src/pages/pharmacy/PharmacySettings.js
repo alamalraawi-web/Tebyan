@@ -9,6 +9,9 @@ import {
   CreditCard,
   KeyRound,
   LockKeyhole,
+  Languages,
+  Moon,
+  Palette,
   MapPin,
   PackageCheck,
   Save,
@@ -20,6 +23,7 @@ import {
 } from 'lucide-react';
 import { changePin, logout, updateCurrentUser } from '../../auth/authStore.js';
 import { usePharmacyStore } from '../../pharmacy/pharmacyStore.js';
+import { loadCurrentUserPreferences, patchCurrentUserPreferences, readCachedUserPreferences } from '../../lib/userPreferences.js';
 
 const tabs = [
   ['profile', 'بيانات الصيدلية', Store],
@@ -27,6 +31,7 @@ const tabs = [
   ['orders', 'الطلبات والتوصيل', PackageCheck],
   ['payments', 'طرق الدفع', CreditCard],
   ['notifications', 'الإشعارات', Bell],
+  ['appearance', 'مظهر حسابي', Palette],
   ['security', 'الحساب والأمان', ShieldCheck],
 ];
 
@@ -47,10 +52,57 @@ export default function PharmacySettings() {
   const [saved, setSaved] = useState(false);
   const [security, setSecurity] = useState({ current: '', next: '', confirm: '' });
   const [securityNotice, setSecurityNotice] = useState(null);
+  const [accountPreferences, setAccountPreferences] = useState(readCachedUserPreferences);
+  const [preferenceSaving, setPreferenceSaving] = useState(false);
+  const [preferenceError, setPreferenceError] = useState('');
 
   const dirtyRef=useRef(false),saveRef=useRef(false);
   const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
   useEffect(() => {if(!dirtyRef.current)setDraft(data.settings);}, [data.settings]);
+
+  useEffect(() => {
+    let active = true;
+    const reload = () => {
+      setAccountPreferences(readCachedUserPreferences());
+      void loadCurrentUserPreferences().then((value) => {
+        if (active) setAccountPreferences(value);
+      });
+    };
+    const sync = (event) => {
+      if (active) setAccountPreferences(event?.detail || readCachedUserPreferences());
+    };
+    reload();
+    window.addEventListener('tibyan:settings-changed', sync);
+    window.addEventListener('tibyan:auth-changed', reload);
+    const onStorage = (event) => {
+      if (event.key === 'tebyan-session') reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      active = false;
+      window.removeEventListener('tibyan:settings-changed', sync);
+      window.removeEventListener('tibyan:auth-changed', reload);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  async function updateAccountPreference(key, value) {
+    if (preferenceSaving) return;
+    const previous = accountPreferences;
+    const next = { ...accountPreferences, [key]: value };
+    setAccountPreferences(next);
+    setPreferenceSaving(true);
+    setPreferenceError('');
+    try {
+      const savedPreferences = await patchCurrentUserPreferences({ [key]: value });
+      setAccountPreferences(savedPreferences);
+    } catch (error) {
+      setAccountPreferences(previous);
+      setPreferenceError(error?.message || 'تعذر حفظ تفضيلات الحساب.');
+    } finally {
+      setPreferenceSaving(false);
+    }
+  }
 
   function updateField(key, value) {
     dirtyRef.current=true;
@@ -172,15 +224,39 @@ export default function PharmacySettings() {
 
           {activeTab === 'notifications' && (
             <section className="pharmacy-settings-section">
-              <header><span><Bell /></span><div><h2>إعدادات الإشعارات</h2><p>حدد التنبيهات التي تريد استقبالها أثناء العمل.</p></div></header>
+              <header><span><Bell /></span><div><h2>إشعارات حسابك</h2><p>هذه التفضيلات تخص الموظف المسجل حالياً فقط، ولا تغيّر إشعارات بقية موظفي الصيدلية.</p></div></header>
+              {preferenceError && <p className="tf-error" role="alert">{preferenceError}</p>}
+              {preferenceSaving && <p role="status">جارٍ حفظ تفضيلات الإشعارات…</p>}
               {[
-                ['notifyOrders', 'الطلبات الجديدة', 'تنبيه فوري عند وصول طلب جديد.'],
-                ['notifyMessages', 'رسائل العملاء', 'تنبيه عند وصول رسالة أو استفسار.'],
-                ['notifyStock', 'نقص المخزون', 'تنبيه عند وصول الدواء إلى الحد الأدنى.'],
-                ['notifyExpiry', 'انتهاء الصلاحية', 'تنبيه مبكر للأدوية القريبة من الانتهاء.'],
-              ].map(([key, label, description]) => <div key={key} className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Bell /></span><div><strong>{label}</strong><small>{description}</small></div><Toggle checked={draft[key]} onChange={(value) => updateField(key, value)} label={label} /></div>)}
-              <div className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Clock3 /></span><div><strong>ساعات الهدوء</strong><small>كتم الإشعارات غير العاجلة خلال فترة محددة.</small></div><Toggle checked={draft.quietHours} onChange={(value) => updateField('quietHours', value)} label="ساعات الهدوء" /></div>
-              {draft.quietHours && <div className="pharmacy-time-grid"><label><span>من</span><input type="time" value={draft.quietFrom} onChange={(event) => updateField('quietFrom', event.target.value)} /></label><label><span>إلى</span><input type="time" value={draft.quietTo} onChange={(event) => updateField('quietTo', event.target.value)} /></label></div>}
+                ['pharmacyNotifyOrders', 'الطلبات الجديدة', 'تنبيه فوري عند وصول طلب جديد.'],
+                ['pharmacyNotifyMessages', 'رسائل العملاء', 'تنبيه عند وصول رسالة أو استفسار.'],
+                ['pharmacyNotifyStock', 'نقص المخزون', 'تنبيه عند وصول الدواء إلى الحد الأدنى.'],
+                ['pharmacyNotifyExpiry', 'انتهاء الصلاحية', 'تنبيه مبكر للأدوية القريبة من الانتهاء.'],
+              ].map(([key, label, description]) => <div key={key} className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Bell /></span><div><strong>{label}</strong><small>{description}</small></div><Toggle checked={accountPreferences[key]} onChange={(value) => void updateAccountPreference(key, value)} label={label} /></div>)}
+              <div className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Clock3 /></span><div><strong>ساعات الهدوء</strong><small>كتم الإشعارات غير العاجلة لحسابك خلال فترة محددة.</small></div><Toggle checked={accountPreferences.pharmacyQuietHours} onChange={(value) => void updateAccountPreference('pharmacyQuietHours', value)} label="ساعات الهدوء" /></div>
+              {accountPreferences.pharmacyQuietHours && <div className="pharmacy-time-grid"><label><span>من</span><input type="time" value={accountPreferences.pharmacyQuietFrom} onChange={(event) => void updateAccountPreference('pharmacyQuietFrom', event.target.value)} /></label><label><span>إلى</span><input type="time" value={accountPreferences.pharmacyQuietTo} onChange={(event) => void updateAccountPreference('pharmacyQuietTo', event.target.value)} /></label></div>}
+            </section>
+          )}
+
+          {activeTab === 'appearance' && (
+            <section className="pharmacy-settings-section">
+              <header><span><Palette /></span><div><h2>تفضيلات حسابك</h2><p>اللغة والمظهر خاصان بحسابك ولا يغيران إعدادات الصيدلية أو حسابات الموظفين الآخرين.</p></div></header>
+              {preferenceError && <p className="tf-error" role="alert">{preferenceError}</p>}
+              {preferenceSaving && <p role="status">جارٍ حفظ تفضيلات حسابك…</p>}
+              <div className="pharmacy-setting-row">
+                <span className="pharmacy-setting-icon"><Moon /></span>
+                <div><strong>مظهر التطبيق</strong><small>يُطبّق على جميع صفحات حسابك.</small></div>
+                <select value={accountPreferences.theme} onChange={(event) => void updateAccountPreference('theme', event.target.value)} disabled={preferenceSaving} aria-label="مظهر التطبيق">
+                  <option value="light">نهاري</option><option value="dark">ليلي</option><option value="system">حسب الجهاز</option>
+                </select>
+              </div>
+              <div className="pharmacy-setting-row">
+                <span className="pharmacy-setting-icon"><Languages /></span>
+                <div><strong>لغة التطبيق</strong><small>تُحفظ لحسابك وتُستخدم لتوجيه ردود المساعدين.</small></div>
+                <select value={accountPreferences.language} onChange={(event) => void updateAccountPreference('language', event.target.value)} disabled={preferenceSaving} aria-label="لغة التطبيق">
+                  <option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="tr">Türkçe</option><option value="zh">简体中文</option>
+                </select>
+              </div>
             </section>
           )}
 

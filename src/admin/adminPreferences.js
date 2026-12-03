@@ -1,22 +1,42 @@
-export const ADMIN_PREFERENCES_EVENT = 'tibyan:admin-preferences';
-export const ADMIN_REFRESH_KEY = 'tibyan-admin-refresh-seconds';
+import {
+  patchCurrentUserPreferences,
+  readCachedUserPreferences,
+} from "../lib/userPreferences.js";
+
+export const ADMIN_PREFERENCES_EVENT = "tibyan:admin-preferences";
+export const ADMIN_REFRESH_KEY = "adminRefreshSeconds";
 export const ADMIN_REFRESH_OPTIONS = [0, 30, 60, 300];
 
 export function readAdminPreferences() {
-  try {
-    const seconds = Number(window.localStorage.getItem(ADMIN_REFRESH_KEY) || 0);
-    return {
-      compact: window.localStorage.getItem('tibyan-admin-compact') === '1',
-      motion: window.localStorage.getItem('tibyan-admin-motion') !== '0',
-      refreshSeconds: ADMIN_REFRESH_OPTIONS.includes(seconds) ? seconds : 0,
-    };
-  } catch {
-    return { compact: false, motion: true, refreshSeconds: 0 };
+  const preferences = readCachedUserPreferences();
+  const seconds = Number(preferences.adminRefreshSeconds || 0);
+  return {
+    compact: Boolean(preferences.adminCompact),
+    motion: preferences.adminMotion !== false,
+    refreshSeconds: ADMIN_REFRESH_OPTIONS.includes(seconds) ? seconds : 0,
+  };
+}
+
+export async function saveAdminPreference(key, value) {
+  const fieldMap = {
+    compact: "adminCompact",
+    motion: "adminMotion",
+    refreshSeconds: "adminRefreshSeconds",
+  };
+  const field = fieldMap[key];
+  if (!field) throw new Error("ADMIN_PREFERENCE_NOT_SUPPORTED");
+  if (key === "refreshSeconds" && !ADMIN_REFRESH_OPTIONS.includes(Number(value))) {
+    throw new Error("اختر مدة تحديث صحيحة.");
   }
+
+  const nextValue = key === "refreshSeconds" ? Number(value) : Boolean(value);
+  const saved = await patchCurrentUserPreferences({ [field]: nextValue });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(ADMIN_PREFERENCES_EVENT));
+  }
+  return saved;
 }
 
 export function saveAdminRefresh(seconds) {
-  if (!ADMIN_REFRESH_OPTIONS.includes(seconds)) throw new Error('اختر مدة تحديث صحيحة.');
-  window.localStorage.setItem(ADMIN_REFRESH_KEY, String(seconds));
-  window.dispatchEvent(new Event(ADMIN_PREFERENCES_EVENT));
+  return saveAdminPreference("refreshSeconds", Number(seconds));
 }

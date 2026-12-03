@@ -118,9 +118,13 @@ export default function AdminLayout() {
     const previous = { compact: root.dataset.adminCompact, motion: root.dataset.adminMotion };
     const sync = () => setPreferences(readAdminPreferences());
     window.addEventListener(ADMIN_PREFERENCES_EVENT, sync);
+    window.addEventListener('tibyan:settings-changed', sync);
+    window.addEventListener('tibyan:auth-changed', sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener(ADMIN_PREFERENCES_EVENT, sync);
+      window.removeEventListener('tibyan:settings-changed', sync);
+      window.removeEventListener('tibyan:auth-changed', sync);
       window.removeEventListener('storage', sync);
       if (previous.compact === undefined) delete root.dataset.adminCompact; else root.dataset.adminCompact = previous.compact;
       if (previous.motion === undefined) delete root.dataset.adminMotion; else root.dataset.adminMotion = previous.motion;

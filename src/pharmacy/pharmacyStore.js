@@ -249,7 +249,8 @@ async function persistSettings(data, next) {
     payment_cash: next.paymentCash, payment_card: next.paymentCard, payment_wallet: next.paymentWallet, payment_transfer: next.paymentTransfer,
   };
   const a = await supabase.from('pharmacies').update(pharmacyPayload).eq('id', pharmacyId); if (a.error) throw a.error;
-  const b = await supabase.from('pharmacy_settings').upsert({ pharmacy_id: pharmacyId, notify_orders: next.notifyOrders, notify_messages: next.notifyMessages, notify_stock: next.notifyStock, notify_expiry: next.notifyExpiry, quiet_hours: next.quietHours, quiet_from: next.quietFrom, quiet_to: next.quietTo }, { onConflict: 'pharmacy_id' }); if (b.error) throw b.error;
+  // Notification delivery preferences are per staff account and are stored in tibyan_user_preferences.
+  // The legacy pharmacy_settings notification columns are retained but no longer overwritten by an individual employee.
 }
 
 async function persistInventory(previous, next, pharmacyId) {

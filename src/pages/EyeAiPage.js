@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import TibyanHeader from "../components/TibyanHeader";
 import { supabase } from "../lib/supabaseClient";
+import { getTibyanLanguageInstruction } from "../lib/language.js";
 import { getCurrentUser } from "../auth/authStore.js";
 import { useAiHistory, beginAiTurn, isAiTurnCurrent, appendAiReply, clearAiHistory } from "../lib/aiLocalHistory.js";
 import "./EyeAiPage.css";
@@ -333,7 +334,7 @@ function SpecialistConversation({ config, initialDraft }) {
       }));
       const nutritionRules = "";
       const request = {
-        systemInstruction: { parts: [{ text: MEDICAL_RULES.replace("{NAME}", config.name).replace("{SCOPE}", config.scope) + nutritionRules }] },
+        systemInstruction: { parts: [{ text: MEDICAL_RULES.replace("{NAME}", config.name).replace("{SCOPE}", config.scope) + nutritionRules + getTibyanLanguageInstruction() }] },
         contents: history,
         generationConfig: { maxOutputTokens: 4096 },
       };

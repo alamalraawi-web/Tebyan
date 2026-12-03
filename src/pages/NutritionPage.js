@@ -153,7 +153,10 @@ function TextSizeIcon(props) {
 
 export default function NutritionPage() {
   const [params] = useSearchParams();
-  return params.get("section") === "workouts" ? <NutritionWorkoutPage /> : <NutritionHome />;
+  const userId = getCurrentUser()?.id || "signed-out";
+  return params.get("section") === "workouts"
+    ? <NutritionWorkoutPage key={userId} />
+    : <NutritionHome key={userId} />;
 }
 
 function WorkoutIcon(props) {
@@ -162,6 +165,7 @@ function WorkoutIcon(props) {
 
 function NutritionHome() {
   const navigate = useNavigate();
+  const userId = getCurrentUser()?.id || null;
   const [specialist, setSpecialist] = useState('');
   const [requestError, setRequestError] = useState('');
   const [requestBusy, setRequestBusy] = useState(false);
@@ -178,6 +182,7 @@ function NutritionHome() {
   const [view, setView] = useState("home");
   const [records, setRecords] = useState([]);
   const [storageReady, setStorageReady] = useState(false);
+  const [largeTextOwnerId, setLargeTextOwnerId] = useState(userId);
   const [recordsLoading, setRecordsLoading] = useState(true);
 
   function goBack() {
@@ -194,15 +199,19 @@ function NutritionHome() {
   }
 
   useEffect(() => {
+    setStorageReady(false);
+    setRecordsLoading(true);
+    setLargeTextOwnerId(userId);
     try {
-      setLargeText(window.localStorage.getItem("tibyan-nutrition-large-text") === "1");
+      setLargeText(userId ? window.localStorage.getItem(`tibyan-nutrition-large-text:${userId}`) === "1" : false);
     } catch {}
     setStorageReady(true);
 
     let active = true;
     const user = getCurrentUser();
-    if (!user?.id) { setRecordsLoading(false); return undefined; }
-    supabase.from('nutrition_requests').select('*').eq('user_id', user.id).order('created_at', { ascending: false })
+    if (!userId || user?.id !== userId) { setRecords([]); setRecordsLoading(false); return undefined; }
+    setRecords([]);
+    supabase.from('nutrition_requests').select('*').eq('user_id', userId).order('created_at', { ascending: false })
       .then(({ data, error }) => {
         if (!active) return;
         if (error) { console.error('تعذر تحميل سجل التغذية:', error); return; }
@@ -218,12 +227,12 @@ function NutritionHome() {
       })
       .finally(() => { if (active) setRecordsLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
-    if (!storageReady) return;
-    try { window.localStorage.setItem("tibyan-nutrition-large-text", largeText ? "1" : "0"); } catch {}
-  }, [largeText, storageReady]);
+    if (!storageReady || !userId || largeTextOwnerId !== userId) return;
+    try { window.localStorage.setItem(`tibyan-nutrition-large-text:${userId}`, largeText ? "1" : "0"); } catch {}
+  }, [largeText, storageReady, userId, largeTextOwnerId]);
 
   function goTo(nextView) {
     setView(nextView);

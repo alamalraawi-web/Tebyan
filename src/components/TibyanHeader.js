@@ -2,8 +2,7 @@ import { NotificationBell } from '../followup/Notifications.js';
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import TibyanAI from "./TibyanAI";
-
-const SETTINGS_STORAGE_KEY = "tibyan-app-settings-v1";
+import { getUserPreferencesCacheKey, readCachedUserPreferences } from "../lib/userPreferences.js";
 const AI_REST_DURATION_MS = 10_000;
 
 const DEFAULT_SETTINGS = {
@@ -45,13 +44,8 @@ function PatientTopNavIcon({ id }) {
 
 
 function readSavedSettings() {
-  if (typeof window === "undefined") return DEFAULT_SETTINGS;
-  try {
-    const saved = JSON.parse(window.localStorage.getItem(SETTINGS_STORAGE_KEY) || "{}");
-    return { ...DEFAULT_SETTINGS, ...saved };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
+  if (typeof window === "undefined") return { ...DEFAULT_SETTINGS };
+  return { ...DEFAULT_SETTINGS, ...readCachedUserPreferences() };
 }
 
 function applySavedSettings(settings = readSavedSettings()) {
@@ -393,13 +387,20 @@ export default function TibyanHeader({ homePath = "/home", settingsPath = "/main
     document.body.classList.add("tibyan-shared-header-active");
     applySavedSettings();
     const onSettingsChanged = (event) => applySavedSettings(event?.detail || readSavedSettings());
-    const onStorage = (event) => { if (event.key === SETTINGS_STORAGE_KEY) applySavedSettings(); };
+    const onStorage = (event) => {
+      if (!event.key || event.key === "tebyan-session" || event.key === getUserPreferencesCacheKey()) {
+        applySavedSettings();
+      }
+    };
+    const onAuthChanged = () => applySavedSettings(readSavedSettings());
     window.addEventListener("tibyan:settings-changed", onSettingsChanged);
     window.addEventListener("storage", onStorage);
+    window.addEventListener("tibyan:auth-changed", onAuthChanged);
     return () => {
       document.body.classList.remove("tibyan-shared-header-active");
       window.removeEventListener("tibyan:settings-changed", onSettingsChanged);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("tibyan:auth-changed", onAuthChanged);
       if (aiRestTimerRef.current) window.clearTimeout(aiRestTimerRef.current);
     };
   }, []);
@@ -520,7 +521,7 @@ export default function TibyanHeader({ homePath = "/home", settingsPath = "/main
         .home-settings-button svg{width:23px;height:23px;display:block;filter:drop-shadow(0 2px 3px rgba(3,77,132,.14))}
         .tibyan-shared-header-spacer{width:100%;height:76px;flex:0 0 76px;pointer-events:none}
         .home-brand-logo .tibyan-heartbeat{stroke-dasharray:260;stroke-dashoffset:260;animation:tibyanSharedHeartbeatTrace 4.2s linear infinite}.home-brand-logo .tibyan-leaf,.home-brand-logo .tibyan-head,.home-brand-logo .tibyan-blue-arc{animation:none}
-        html[data-tibyan-theme="dark"] .home-icon-topbar{border-color:rgba(233, 237, 239, 0.14);background:#fff!important;box-shadow:0 14px 36px rgba(0,0,0,.28)!important}html[data-tibyan-theme="dark"] .home-brand-copy strong{color:#dff4ff}html[data-tibyan-theme="dark"] .home-brand-copy small{color:#76b8c2}html[data-tibyan-theme="dark"] .home-settings-button{background:transparent!important;color:#62d8ec!important;box-shadow:none!important}html[data-tibyan-theme="dark"] .tibyan-desktop-nav-item{color:#58798f}html[data-tibyan-theme="dark"] .tibyan-desktop-nav-item.is-active{color:#0876d9}
+        html[data-tibyan-theme="dark"] .home-icon-topbar,html[data-tibyan-theme="dark"] .tibyan-shared-header{border-color:rgba(112,223,234,.16)!important;background:rgba(8,28,45,.97)!important;box-shadow:0 14px 36px rgba(0,0,0,.30)!important;color:#dff4ff!important}html[data-tibyan-theme="dark"] .home-brand-copy strong{color:#e7f7ff!important}html[data-tibyan-theme="dark"] .home-brand-copy small{color:#76b8c2!important}html[data-tibyan-theme="dark"] .home-settings-button{background:transparent!important;color:#62d8ec!important;box-shadow:none!important}html[data-tibyan-theme="dark"] .tibyan-desktop-nav-item{color:#c5e0ed!important}html[data-tibyan-theme="dark"] .tibyan-desktop-nav-item.is-active{color:#62d8ec!important;background:rgba(48,190,205,.12)!important;border-color:rgba(98,216,236,.22)!important}
         @keyframes homeHeaderLogoFloat{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-2px) rotate(.6deg)}}@keyframes tibyanSharedHeartbeatTrace{0%{stroke-dashoffset:260;opacity:.45}38%{stroke-dashoffset:0;opacity:1}72%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:-260;opacity:.45}}
         @keyframes tibyanAiThinkingDot{0%,100%{opacity:.24;transform:translateY(0) scale(.72)}40%{opacity:.95;transform:translateY(-1.1px) scale(1.08)}70%{opacity:.42;transform:translateY(-.45px) scale(.9)}}
         @media (min-width:901px) and (max-width:1120px){.home-icon-topbar{width:calc(100% - 16px)!important}.home-brand-button{min-width:128px}.home-brand-logo{width:46px;height:46px;flex-basis:46px}.home-brand-copy strong{font-size:18px}.tibyan-desktop-patient-nav{gap:3px;padding-inline:5px}.tibyan-desktop-nav-item{min-width:78px;padding-inline:8px;font-size:11px;gap:5px}.tibyan-desktop-nav-icon{width:21px;height:21px;flex-basis:21px}.tibyan-desktop-nav-icon svg{width:18px;height:18px}}
