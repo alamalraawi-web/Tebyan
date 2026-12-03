@@ -10,6 +10,8 @@ import {
 } from "react";
 
 import { useLocation } from "react-router-dom";
+import { getCurrentUser } from "./auth/authStore.js";
+import { getUserPreferencesCacheKey, loadCurrentUserPreferences, readCachedUserPreferences } from "./lib/userPreferences.js";
 
 // Vite chooses the portal at build/start time, not from the URL.
 const PortalRoutes = import.meta.env.MODE === 'admin'
@@ -185,12 +187,10 @@ class TibyanErrorBoundary extends Component {
 ========================================================= */
 
 /* =========================================================
-   إعدادات تبيان العامة — بدون Context
-   TibyanSettings.js يحفظ القيم في localStorage ويرسل حدثاً عاماً،
-   وهذا الجزء يلتقط التغيير ويطبقه على التطبيق كله.
+   تفضيلات الحساب — بدون Context
+   تُحمّل من صف المستخدم في Supabase، مع cache محلي خاص بمعرّف الحساب،
+   ثم تُطبّق على جميع أجزاء التطبيق عند تغييرها أو تبديل الحساب.
 ========================================================= */
-
-const TIBYAN_SETTINGS_KEY = "tibyan-app-settings-v1";
 
 const TIBYAN_DEFAULT_SETTINGS = {
   language: "ar",
@@ -439,21 +439,25 @@ const TIBYAN_COMMON_TEXT = {
   },
 };
 
+const TIBYAN_ENGLISH_TO_ARABIC = Object.fromEntries(
+  Object.entries(TIBYAN_COMMON_TEXT.en || {}).map(([arabic, english]) => [
+    english,
+    arabic,
+  ])
+);
+
 const tibyanOriginalText = new WeakMap();
 const tibyanOriginalAttrs = new WeakMap();
+const tibyanInternalTextValues = new WeakMap();
+const tibyanInternalAttributeValues = new WeakMap();
+const tibyanOriginalDirections = new WeakMap();
+const tibyanTranslationCache = new Map();
 const tibyanCssOriginals = new WeakMap();
+let tibyanTranslationRunId = 0;
 
 function readTibyanSettings() {
   if (typeof window === "undefined") return { ...TIBYAN_DEFAULT_SETTINGS };
-
-  try {
-    const stored = JSON.parse(
-      window.localStorage.getItem(TIBYAN_SETTINGS_KEY) || "{}"
-    );
-    return { ...TIBYAN_DEFAULT_SETTINGS, ...stored };
-  } catch {
-    return { ...TIBYAN_DEFAULT_SETTINGS };
-  }
+  return { ...TIBYAN_DEFAULT_SETTINGS, ...readCachedUserPreferences() };
 }
 
 function resolveTibyanTheme(settings) {
@@ -463,18 +467,40 @@ function resolveTibyanTheme(settings) {
     : "light";
 }
 
+function applyTibyanDirection(root, language) {
+  const direction = TIBYAN_DIRECTIONS[language] || "rtl";
+  if (!root) return direction;
+
+  root.setAttribute?.("lang", language || "ar");
+  root.setAttribute?.("dir", direction);
+
+  root.querySelectorAll?.("[dir]").forEach((element) => {
+    if (element.closest?.('[data-tibyan-preserve-direction="true"]')) return;
+
+    let originalDirection = tibyanOriginalDirections.get(element);
+    if (!originalDirection && element.getAttribute("dir") === "rtl") {
+      originalDirection = "rtl";
+      tibyanOriginalDirections.set(element, originalDirection);
+    }
+
+    if (originalDirection === "rtl") {
+      element.setAttribute("dir", direction);
+    }
+  });
+
+  return direction;
+}
+
 function applyTibyanRootSettings(settings, pathname) {
   const root = document.documentElement;
   const theme = resolveTibyanTheme(settings);
-  const isLabs = pathname === "/main/labs" || pathname === "/labs";
-  const direction = isLabs
-    ? "rtl"
-    : TIBYAN_DIRECTIONS[settings.language] || "rtl";
+  const language = settings.language || "ar";
+  const direction = TIBYAN_DIRECTIONS[language] || "rtl";
 
-  root.lang = isLabs ? "ar" : settings.language || "ar";
+  root.lang = language;
   root.dir = direction;
   root.dataset.tibyanTheme = theme;
-  root.dataset.tibyanLanguage = isLabs ? "ar" : settings.language || "ar";
+  root.dataset.tibyanLanguage = language;
   root.dataset.tibyanRoute = pathname || "/";
   root.style.colorScheme = theme;
 
@@ -492,6 +518,8 @@ function applyTibyanRootSettings(settings, pathname) {
     resolvedTheme: theme,
     direction,
   };
+
+  applyTibyanDirection(document.getElementById("root"), language);
 }
 
 function parseTibyanColor(value) {
@@ -723,31 +751,73 @@ function setTibyanDataSaver(root, enabled) {
   });
 }
 
-function isTibyanArabic(value) {
-  return /[\u0600-\u06FF]/.test(value || "");
+function detectTibyanSourceLanguage(value) {
+  const text = String(value || "");
+  if (/[\u0600-\u06FF]/.test(text)) return "ar";
+  if (/[A-Za-z]/.test(text)) return "en";
+  return null;
 }
 
-function isTibyanTranslationExcluded(element, pathname) {
+function isTibyanTranslationExcluded(element) {
   if (!element) return true;
-
-  if (pathname === "/main/labs" || pathname === "/labs") {
-    return true;
-  }
 
   return Boolean(
     element.closest?.(
-      "script,style,code,pre,svg,canvas,[contenteditable='true'],[data-tibyan-no-translate='true'],.lab,.labs-page,.labsPage"
+      "script,style,code,pre,svg,canvas,[contenteditable='true'],[data-tibyan-no-translate='true']"
     )
   );
+}
+
+function splitTibyanText(value, maxLength = 900) {
+  const chunks = [];
+  let start = 0;
+
+  while (start < value.length) {
+    let end = Math.min(start + maxLength, value.length);
+
+    if (end < value.length) {
+      const windowText = value.slice(start, end);
+      const punctuationIndexes = [
+        windowText.lastIndexOf("\n"),
+        windowText.lastIndexOf("؟"),
+        windowText.lastIndexOf("?"),
+        windowText.lastIndexOf("؛"),
+        windowText.lastIndexOf(";"),
+        windowText.lastIndexOf("."),
+        windowText.lastIndexOf("!"),
+      ];
+      const punctuation = Math.max(...punctuationIndexes);
+      const whitespace = windowText.lastIndexOf(" ");
+      const cutAt =
+        punctuation >= Math.floor(maxLength * 0.45)
+          ? punctuation + 1
+          : whitespace >= Math.floor(maxLength * 0.45)
+            ? whitespace + 1
+            : maxLength;
+
+      end = start + Math.max(1, cutAt);
+    }
+
+    chunks.push(value.slice(start, end));
+    start = end;
+  }
+
+  return chunks;
 }
 
 async function prepareTibyanTranslator(
   language,
   translatorRef,
-  onProgress
+  onProgress,
+  sourceLanguage = "ar"
 ) {
-  if (language === "ar") {
-    return { ok: true, translator: null, availability: "available" };
+  if (sourceLanguage === language) {
+    return {
+      ok: true,
+      translator: null,
+      availability: "available",
+      sourceLanguage,
+    };
   }
 
   if (!("Translator" in globalThis)) {
@@ -756,121 +826,244 @@ async function prepareTibyanTranslator(
       translator: null,
       availability: "unsupported",
       reason: "translator-api-unavailable",
+      sourceLanguage,
     };
   }
 
-  if (
-    translatorRef.current?.language === language &&
-    translatorRef.current?.translator
-  ) {
+  const currentTranslator =
+    translatorRef.current?.language === language
+      ? translatorRef.current?.translators?.[sourceLanguage]
+      : null;
+
+  if (currentTranslator) {
     onProgress?.(1);
     return {
       ok: true,
-      translator: translatorRef.current.translator,
+      translator: currentTranslator,
       availability: "available",
+      sourceLanguage,
     };
   }
 
-  try {
-    const options = {
-      sourceLanguage: "ar",
-      targetLanguage: language,
-    };
+  if (!translatorRef.pendingByLanguage) {
+    translatorRef.pendingByLanguage = new Map();
+  }
 
-    const availability =
-      await globalThis.Translator.availability(options);
+  const pendingKey = `${language}:${sourceLanguage}`;
+  const pending = translatorRef.pendingByLanguage.get(pendingKey);
+  if (pending) return pending;
 
-    if (availability === "unavailable") {
+  const preparation = (async () => {
+    try {
+      const options = {
+        sourceLanguage,
+        targetLanguage: language,
+      };
+
+      const availability = await globalThis.Translator.availability(options);
+
+      if (availability === "unavailable") {
+        return {
+          ok: false,
+          translator: null,
+          availability,
+          reason: "language-pair-unavailable",
+          sourceLanguage,
+        };
+      }
+
+      const translator = await globalThis.Translator.create({
+        ...options,
+        monitor(monitor) {
+          monitor.addEventListener("downloadprogress", (event) => {
+            const progress = Math.max(
+              0,
+              Math.min(1, Number(event.loaded) || 0)
+            );
+            onProgress?.(progress);
+
+            window.dispatchEvent(
+              new CustomEvent("tibyan:translation-progress", {
+                detail: { language, sourceLanguage, progress },
+              })
+            );
+          });
+        },
+      });
+
+      const activeLanguage = window.__TIBYAN_SETTINGS__?.language;
+      if (activeLanguage && activeLanguage !== language) {
+        translator.destroy?.();
+        return {
+          ok: false,
+          translator: null,
+          availability,
+          reason: "language-changed",
+          sourceLanguage,
+        };
+      }
+
+      if (translatorRef.current?.language !== language) {
+        const previousTranslators = Object.values(
+          translatorRef.current?.translators || {}
+        );
+        previousTranslators.forEach((item) => item?.destroy?.());
+        translatorRef.current = {
+          language,
+          translators: {},
+        };
+      }
+
+      translatorRef.current.translators[sourceLanguage] = translator;
+
+      onProgress?.(1);
+      window.dispatchEvent(
+        new CustomEvent("tibyan:translation-ready", {
+          detail: { language, sourceLanguage },
+        })
+      );
+
+      return {
+        ok: true,
+        translator,
+        availability,
+        sourceLanguage,
+      };
+    } catch (error) {
       return {
         ok: false,
         translator: null,
-        availability,
-        reason: "language-pair-unavailable",
+        availability: "error",
+        reason: error?.message || "translator-create-failed",
+        sourceLanguage,
       };
     }
+  })();
 
-    /*
-      مهم: إنشاء المترجم يتم من ضغطة المستخدم في صفحة الإعدادات
-      عند أول استخدام، حتى يسمح Chrome بتنزيل حزمة اللغة.
-    */
-    const translator = await globalThis.Translator.create({
-      ...options,
-      monitor(monitor) {
-        monitor.addEventListener("downloadprogress", (event) => {
-          const progress = Math.max(
-            0,
-            Math.min(1, Number(event.loaded) || 0)
-          );
-          onProgress?.(progress);
+  translatorRef.pendingByLanguage.set(pendingKey, preparation);
 
-          window.dispatchEvent(
-            new CustomEvent("tibyan:translation-progress", {
-              detail: {
-                language,
-                progress,
-              },
-            })
-          );
-        });
-      },
-    });
-
-    translatorRef.current?.translator?.destroy?.();
-
-    translatorRef.current = {
-      language,
-      translator,
-    };
-
-    onProgress?.(1);
-
-    window.dispatchEvent(
-      new CustomEvent("tibyan:translation-ready", {
-        detail: { language },
-      })
-    );
-
-    return {
-      ok: true,
-      translator,
-      availability,
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      translator: null,
-      availability: "error",
-      reason: error?.message || "translator-create-failed",
-    };
+  try {
+    return await preparation;
+  } finally {
+    if (translatorRef.pendingByLanguage.get(pendingKey) === preparation) {
+      translatorRef.pendingByLanguage.delete(pendingKey);
+    }
   }
 }
 
 async function translateTibyanValue(value, language, translatorRef) {
   const trimmed = value.trim();
-  if (!trimmed || !isTibyanArabic(trimmed) || language === "ar") {
+  const sourceLanguage = detectTibyanSourceLanguage(trimmed);
+
+  if (!trimmed || !sourceLanguage || sourceLanguage === language) {
     return value;
   }
 
-  const exact = TIBYAN_COMMON_TEXT[language]?.[trimmed];
+  const exact =
+    sourceLanguage === "ar"
+      ? TIBYAN_COMMON_TEXT[language]?.[trimmed]
+      : language === "ar"
+        ? TIBYAN_ENGLISH_TO_ARABIC[trimmed]
+        : null;
   if (exact) return value.replace(trimmed, exact);
 
-  const translator =
+  const translators =
     translatorRef.current?.language === language
-      ? translatorRef.current.translator
-      : null;
+      ? translatorRef.current?.translators || {}
+      : {};
+  const translator = translators[sourceLanguage];
 
-  if (!translator || trimmed.length > 180) return value;
+  if (!translator) return value;
+
+  const cacheKey = `${sourceLanguage}:${language}\u0000${trimmed}`;
+  const cached = tibyanTranslationCache.get(cacheKey);
+  if (cached) return cached;
+
+  const translationPromise = (async () => {
+    const chunks = splitTibyanText(trimmed);
+    const translatedChunks = await Promise.all(
+      chunks.map(async (chunk) => {
+        const chunkText = chunk.trim();
+        const chunkSourceLanguage = detectTibyanSourceLanguage(chunkText);
+
+        if (
+          !chunkText ||
+          !chunkSourceLanguage ||
+          chunkSourceLanguage === language
+        ) {
+          return chunk;
+        }
+
+        const exactChunk =
+          chunkSourceLanguage === "ar"
+            ? TIBYAN_COMMON_TEXT[language]?.[chunkText]
+            : language === "ar"
+              ? TIBYAN_ENGLISH_TO_ARABIC[chunkText]
+              : null;
+        if (exactChunk) return chunk.replace(chunkText, exactChunk);
+
+        const chunkTranslator = translators[chunkSourceLanguage];
+        if (!chunkTranslator) return chunk;
+
+        try {
+          const translated = await chunkTranslator.translate(chunkText);
+          return translated ? chunk.replace(chunkText, translated) : chunk;
+        } catch {
+          return chunk;
+        }
+      })
+    );
+
+    return value.replace(trimmed, translatedChunks.join(""));
+  })();
+
+  tibyanTranslationCache.set(cacheKey, translationPromise);
 
   try {
-    const translated = await translator.translate(trimmed);
-    return translated ? value.replace(trimmed, translated) : value;
+    const translated = await translationPromise;
+    tibyanTranslationCache.set(cacheKey, translated);
+
+    if (tibyanTranslationCache.size > 1800) {
+      const oldestKey = tibyanTranslationCache.keys().next().value;
+      if (oldestKey) tibyanTranslationCache.delete(oldestKey);
+    }
+
+    return translated;
   } catch {
+    tibyanTranslationCache.delete(cacheKey);
     return value;
   }
 }
 
-async function translateTibyanTree(root, language, pathname, translatorRef) {
-  if (!root || isTibyanTranslationExcluded(root, pathname)) return;
+function setTibyanTranslatedAttribute(element, attribute, value) {
+  if (element.getAttribute(attribute) === value) return;
+
+  let expectedValues = tibyanInternalAttributeValues.get(element);
+  if (!expectedValues) {
+    expectedValues = new Map();
+    tibyanInternalAttributeValues.set(element, expectedValues);
+  }
+
+  expectedValues.set(attribute, value);
+  element.setAttribute(attribute, value);
+}
+
+function setTibyanTranslatedText(node, value) {
+  if (node.nodeValue === value) return;
+  tibyanInternalTextValues.set(node, value);
+  node.nodeValue = value;
+}
+
+async function translateTibyanTree(
+  root,
+  language,
+  pathname,
+  translatorRef,
+  runId
+) {
+  if (!root || isTibyanTranslationExcluded(root)) return;
+
+  applyTibyanDirection(root, language);
 
   const walker = document.createTreeWalker(
     root,
@@ -880,11 +1073,13 @@ async function translateTibyanTree(root, language, pathname, translatorRef) {
         const parent = node.parentElement;
         if (
           !parent ||
-          isTibyanTranslationExcluded(parent, pathname) ||
+          isTibyanTranslationExcluded(parent) ||
+          parent.closest?.("input,textarea,select") ||
           !node.nodeValue?.trim()
         ) {
           return NodeFilter.FILTER_REJECT;
         }
+
         return NodeFilter.FILTER_ACCEPT;
       },
     }
@@ -892,65 +1087,110 @@ async function translateTibyanTree(root, language, pathname, translatorRef) {
 
   const nodes = [];
   let node;
-
   while ((node = walker.nextNode())) nodes.push(node);
 
-  for (const textNode of nodes) {
-    if (!tibyanOriginalText.has(textNode) && isTibyanArabic(textNode.nodeValue)) {
-      tibyanOriginalText.set(textNode, textNode.nodeValue);
-    }
+  const batchSize = 8;
+  for (let index = 0; index < nodes.length; index += batchSize) {
+    if (runId !== tibyanTranslationRunId) return;
 
-    const original = tibyanOriginalText.get(textNode);
-    if (!original) continue;
+    const batch = nodes.slice(index, index + batchSize);
+    await Promise.all(
+      batch.map(async (textNode) => {
+        if (
+          !tibyanOriginalText.has(textNode) &&
+          detectTibyanSourceLanguage(textNode.nodeValue)
+        ) {
+          tibyanOriginalText.set(textNode, textNode.nodeValue);
+        }
 
-    if (language === "ar") {
-      if (textNode.nodeValue !== original) textNode.nodeValue = original;
-      continue;
-    }
+        const original = tibyanOriginalText.get(textNode);
+        if (original === undefined) return;
 
-    const translated = await translateTibyanValue(
-      original,
-      language,
-      translatorRef
+        const translated = await translateTibyanValue(
+          original,
+          language,
+          translatorRef
+        );
+
+        if (
+          runId === tibyanTranslationRunId &&
+          textNode.isConnected &&
+          textNode.nodeValue !== translated
+        ) {
+          setTibyanTranslatedText(textNode, translated);
+        }
+      })
     );
-
-    if (textNode.isConnected && textNode.nodeValue !== translated) {
-      textNode.nodeValue = translated;
-    }
   }
 
-  root.querySelectorAll?.("[placeholder],[title],[aria-label]").forEach(
-    async (element) => {
-      if (isTibyanTranslationExcluded(element, pathname)) return;
+  if (runId !== tibyanTranslationRunId) return;
 
-      let originalAttrs = tibyanOriginalAttrs.get(element);
-      if (!originalAttrs) {
-        originalAttrs = {};
-        tibyanOriginalAttrs.set(element, originalAttrs);
+  const attributeElements = root.querySelectorAll?.(
+    "[placeholder],[title],[aria-label],[alt],input[type='button'],input[type='submit'],input[type='reset']"
+  ) || [];
+
+  for (const element of Array.from(attributeElements)) {
+    if (runId !== tibyanTranslationRunId) return;
+    if (isTibyanTranslationExcluded(element)) continue;
+
+    let originalAttrs = tibyanOriginalAttrs.get(element);
+    if (!originalAttrs) {
+      originalAttrs = Object.create(null);
+      tibyanOriginalAttrs.set(element, originalAttrs);
+    }
+
+    for (const attribute of ["placeholder", "title", "aria-label", "alt"]) {
+      const current = element.getAttribute(attribute);
+
+      if (
+        !(attribute in originalAttrs) &&
+        current &&
+        detectTibyanSourceLanguage(current)
+      ) {
+        originalAttrs[attribute] = current;
       }
 
-      for (const attr of ["placeholder", "title", "aria-label"]) {
-        const current = element.getAttribute(attr);
-        if (!current) continue;
+      const original = originalAttrs[attribute];
+      if (!original) continue;
 
-        if (!(attr in originalAttrs) && isTibyanArabic(current)) {
-          originalAttrs[attr] = current;
-        }
+      const translated = await translateTibyanValue(
+        original,
+        language,
+        translatorRef
+      );
 
-        const original = originalAttrs[attr];
-        if (!original) continue;
+      if (runId === tibyanTranslationRunId && element.isConnected) {
+        setTibyanTranslatedAttribute(element, attribute, translated);
+      }
+    }
 
-        if (language === "ar") {
-          element.setAttribute(attr, original);
-        } else {
-          element.setAttribute(
-            attr,
-            await translateTibyanValue(original, language, translatorRef)
-          );
+    if (
+      element.matches?.(
+        "input[type='button'],input[type='submit'],input[type='reset']"
+      )
+    ) {
+      const currentValue = element.value;
+      if (
+        !("__tibyanValue" in originalAttrs) &&
+        currentValue &&
+        detectTibyanSourceLanguage(currentValue)
+      ) {
+        originalAttrs.__tibyanValue = currentValue;
+      }
+
+      const originalValue = originalAttrs.__tibyanValue;
+      if (originalValue) {
+        const translatedValue = await translateTibyanValue(
+          originalValue,
+          language,
+          translatorRef
+        );
+        if (runId === tibyanTranslationRunId && element.isConnected) {
+          if (element.value !== translatedValue) element.value = translatedValue;
         }
       }
     }
-  );
+  }
 }
 
 async function applyTibyanLanguageToApplication(
@@ -962,45 +1202,58 @@ async function applyTibyanLanguageToApplication(
   const appRoot = document.getElementById("root");
   if (!appRoot) return { ok: false, reason: "root-not-found" };
 
-  /*
-    صفحة الفحوصات عربية دائماً حسب الطلب.
-  */
-  if (pathname === "/main/labs" || pathname === "/labs") {
-    const labs =
-      document.querySelector(".lab,.labs-page,.labsPage") || appRoot;
-    labs.setAttribute?.("lang", "ar");
-    labs.setAttribute?.("dir", "rtl");
-    return { ok: true, labsArabic: true };
-  }
+  const selectedLanguage = language || "ar";
+  const direction = TIBYAN_DIRECTIONS[selectedLanguage] || "rtl";
+  const runId = ++tibyanTranslationRunId;
 
-  if (language === "ar") {
-    await translateTibyanTree(
-      appRoot,
-      "ar",
-      pathname,
-      translatorRef
-    );
-    return { ok: true };
-  }
+  document.documentElement.lang = selectedLanguage;
+  document.documentElement.dir = direction;
+  document.documentElement.dataset.tibyanLanguage = selectedLanguage;
+  applyTibyanDirection(appRoot, selectedLanguage);
 
-  const prepared = await prepareTibyanTranslator(
-    language,
-    translatorRef,
-    onProgress
+  const sourceLanguages = ["ar", "en"].filter(
+    (sourceLanguage) => sourceLanguage !== selectedLanguage
   );
+  const preparationResults = [];
 
-  /*
-    إذا تعذر مترجم Chrome لا ندّعي أن الصفحة مترجمة بالكامل.
-    يبقى القاموس المركزي للنصوص الشائعة احتياطياً.
-  */
+  for (let index = 0; index < sourceLanguages.length; index += 1) {
+    const sourceLanguage = sourceLanguages[index];
+    const result = await prepareTibyanTranslator(
+      selectedLanguage,
+      translatorRef,
+      (progress) => {
+        const overallProgress =
+          (index + Math.max(0, Math.min(1, Number(progress) || 0))) /
+          sourceLanguages.length;
+        onProgress?.(overallProgress);
+      },
+      sourceLanguage
+    );
+    preparationResults.push(result);
+
+    if (runId !== tibyanTranslationRunId) {
+      return { ok: false, reason: "language-changed" };
+    }
+  }
+
   await translateTibyanTree(
     appRoot,
-    language,
+    selectedLanguage,
     pathname,
-    translatorRef
+    translatorRef,
+    runId
   );
 
-  return prepared;
+  const primaryResult = preparationResults.find(
+    (result) => result.sourceLanguage === (selectedLanguage === "ar" ? "en" : "ar")
+  ) || preparationResults[0] || { ok: true, availability: "available" };
+
+  return {
+    ...primaryResult,
+    ok: Boolean(primaryResult.ok),
+    partial: preparationResults.some((result) => !result.ok),
+    preparationResults,
+  };
 }
 
 function GlobalTibyanSettings({ pathname }) {
@@ -1014,27 +1267,14 @@ function GlobalTibyanSettings({ pathname }) {
     هذا مهم لأن Chrome قد يطلب تفاعل المستخدم لتنزيل حزمة اللغة.
   */
   useEffect(() => {
-    window.__TIBYAN_PREPARE_LANGUAGE__ = async (
-      language,
-      onProgress
-    ) => {
-      const result = await prepareTibyanTranslator(
+    // Called directly from the language picker so browsers can start a local language-pack download.
+    window.__TIBYAN_PREPARE_LANGUAGE__ = (language, onProgress) =>
+      applyTibyanLanguageToApplication(
         language,
+        pathname,
         translatorRef,
         onProgress
       );
-
-      if (result.ok || language === "ar") {
-        await applyTibyanLanguageToApplication(
-          language,
-          pathname,
-          translatorRef,
-          onProgress
-        );
-      }
-
-      return result;
-    };
 
     return () => {
       delete window.__TIBYAN_PREPARE_LANGUAGE__;
@@ -1042,34 +1282,64 @@ function GlobalTibyanSettings({ pathname }) {
   }, [pathname]);
 
   useEffect(() => {
+    let requestId = 0;
+    let active = true;
+
+    const reloadForCurrentAccount = async () => {
+      const userId = getCurrentUser()?.id || null;
+      const currentRequest = ++requestId;
+
+      setSettings({
+        ...TIBYAN_DEFAULT_SETTINGS,
+        ...readCachedUserPreferences(userId),
+      });
+
+      if (!userId) return;
+
+      const remote = await loadCurrentUserPreferences();
+      if (
+        active &&
+        currentRequest === requestId &&
+        getCurrentUser()?.id === userId
+      ) {
+        setSettings({ ...TIBYAN_DEFAULT_SETTINGS, ...remote });
+      }
+    };
+
     const onSettingsChanged = (event) => {
       const next = {
         ...TIBYAN_DEFAULT_SETTINGS,
         ...(event.detail || readTibyanSettings()),
       };
-
-      if (next.language !== "ar") {
-        void prepareTibyanTranslator(
-          next.language,
-          translatorRef
-        );
-      }
-
       setSettings(next);
     };
 
     const onStorage = (event) => {
-      if (!event.key || event.key === TIBYAN_SETTINGS_KEY) {
+      if (event.key === "tebyan-session") {
+        void reloadForCurrentAccount();
+        return;
+      }
+      const activeKey = getUserPreferencesCacheKey(getCurrentUser()?.id);
+      if (!event.key || event.key === activeKey) {
         setSettings(readTibyanSettings());
       }
     };
 
+    const onAuthChanged = () => {
+      void reloadForCurrentAccount();
+    };
+
     window.addEventListener("tibyan:settings-changed", onSettingsChanged);
     window.addEventListener("storage", onStorage);
+    window.addEventListener("tibyan:auth-changed", onAuthChanged);
+    void reloadForCurrentAccount();
 
     return () => {
+      active = false;
+      requestId += 1;
       window.removeEventListener("tibyan:settings-changed", onSettingsChanged);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("tibyan:auth-changed", onAuthChanged);
     };
   }, []);
 
@@ -1114,7 +1384,68 @@ function GlobalTibyanSettings({ pathname }) {
     const appRoot = document.getElementById("root");
     if (!appRoot) return undefined;
 
-    const refresh = () => {
+    const refresh = (records = []) => {
+      let shouldRefresh = records.length === 0;
+      const changedTextNodes = new Set();
+      const changedAttributes = new Map();
+
+      for (const record of records) {
+        if (record.type === "characterData") {
+          changedTextNodes.add(record.target);
+          continue;
+        }
+
+        if (record.type === "attributes") {
+          const attribute = record.attributeName;
+          if (!changedAttributes.has(record.target)) {
+            changedAttributes.set(record.target, new Set());
+          }
+          changedAttributes.get(record.target).add(attribute);
+          continue;
+        }
+
+        shouldRefresh = true;
+      }
+
+      // Evaluate the final DOM value once per node, so rapid language changes
+      // cannot mistake one of our own translations for new React source text.
+      for (const textNode of changedTextNodes) {
+        const expectedValue = tibyanInternalTextValues.get(textNode);
+        if (expectedValue === textNode.nodeValue) {
+          tibyanInternalTextValues.delete(textNode);
+          continue;
+        }
+
+        tibyanInternalTextValues.delete(textNode);
+        if (tibyanOriginalText.has(textNode)) {
+          tibyanOriginalText.set(textNode, textNode.nodeValue || "");
+        }
+        shouldRefresh = true;
+      }
+
+      for (const [element, attributes] of changedAttributes) {
+        const expectedValues = tibyanInternalAttributeValues.get(element);
+        const originals = tibyanOriginalAttrs.get(element);
+
+        for (const attribute of attributes) {
+          const expectedValue = expectedValues?.get(attribute);
+          const currentValue = element.getAttribute(attribute);
+
+          if (expectedValue === currentValue) {
+            expectedValues?.delete(attribute);
+            continue;
+          }
+
+          expectedValues?.delete(attribute);
+          if (originals && attribute in originals) {
+            originals[attribute] = currentValue;
+          }
+          shouldRefresh = true;
+        }
+      }
+
+      if (!shouldRefresh) return;
+
       if (mutationTimerRef.current) {
         window.clearTimeout(mutationTimerRef.current);
       }
@@ -1136,6 +1467,9 @@ function GlobalTibyanSettings({ pathname }) {
     rootObserver.observe(appRoot, {
       childList: true,
       subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["placeholder", "title", "aria-label", "alt", "value"],
     });
 
     const headObserver = new MutationObserver(refresh);
@@ -1194,6 +1528,12 @@ function GlobalTibyanSettings({ pathname }) {
       )}
 
       <style data-tibyan-global-control="true">{`
+        html[dir="ltr"] #root,
+        html[dir="ltr"] #root [dir="ltr"] {
+          direction: ltr !important;
+          text-align: start;
+        }
+
         html[data-tibyan-theme="dark"],
         html[data-tibyan-theme="dark"] body,
         html[data-tibyan-theme="dark"] #root {
@@ -1364,11 +1704,6 @@ function GlobalTibyanSettings({ pathname }) {
           ) {
           filter: blur(9px) !important;
           user-select: none !important;
-        }
-
-        html[data-tibyan-route="/main/labs"] #root,
-        html[data-tibyan-route="/labs"] #root {
-          direction: rtl !important;
         }
 
         .tibyan-global-privacy-lock {

@@ -105,7 +105,15 @@ function authEmailForPhone(phoneValue) {
 }
 
 function cacheUser(user) {
-  if(getCurrentUser()?.id && getCurrentUser().id !== user.id){delete window.__TIBYAN_PROFILE__;delete window.__TIBYAN_SETTINGS__;}
+  if (getCurrentUser()?.id && getCurrentUser().id !== user.id) {
+    delete window.__TIBYAN_PROFILE__;
+    delete window.__TIBYAN_SETTINGS__;
+    try {
+      localStorage.removeItem(LEGACY_USER_KEY);
+      localStorage.removeItem(LEGACY_PROFILE_KEY);
+      localStorage.removeItem("tibyan-app-settings-v1");
+    } catch {}
+  }
   const safeUser = {
     ...user,
     loggedIn: true,
@@ -119,8 +127,13 @@ function cacheUser(user) {
     SESSION_KEY,
     JSON.stringify({ user: safeUser, userId: safeUser.id, role: safeUser.role })
   );
-  localStorage.setItem(LEGACY_USER_KEY, JSON.stringify(safeUser));
-  localStorage.setItem(LEGACY_PROFILE_KEY, JSON.stringify(safeUser));
+  // Legacy global profile/settings keys are deliberately no longer written:
+  // they can leak preferences between accounts on a shared device.
+  try {
+    localStorage.removeItem(LEGACY_USER_KEY);
+    localStorage.removeItem(LEGACY_PROFILE_KEY);
+    localStorage.removeItem("tibyan-app-settings-v1");
+  } catch {}
   window.dispatchEvent(new Event('tibyan:auth-changed'));
   return safeUser;
 }
@@ -139,6 +152,7 @@ function clearCachedUser() {
   localStorage.removeItem(SESSION_KEY);
   localStorage.removeItem(LEGACY_USER_KEY);
   localStorage.removeItem(LEGACY_PROFILE_KEY);
+  localStorage.removeItem("tibyan-app-settings-v1");
   window.dispatchEvent(new Event('tibyan:auth-changed'));
 }
 

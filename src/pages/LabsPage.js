@@ -190,7 +190,7 @@ function AccountLabsPage({ userId }) {
           }
         ));
       }
-      setLargeText(window.localStorage.getItem("tibyan-large-text") === "1");
+      setLargeText(window.localStorage.getItem(`tibyan-large-text:${userId || "guest"}`) === "1");
     } catch {
       // يستمر التطبيق بصورة طبيعية إذا كان التخزين المحلي غير متاح.
     } finally {
@@ -220,11 +220,11 @@ function AccountLabsPage({ userId }) {
   useEffect(() => {
     if (!storageReady) return;
     try {
-      window.localStorage.setItem("tibyan-large-text", largeText ? "1" : "0");
+      window.localStorage.setItem(`tibyan-large-text:${userId || "guest"}`, largeText ? "1" : "0");
     } catch {
       // لا يلزم إجراء إضافي.
     }
-  }, [largeText, storageReady]);
+  }, [largeText, storageReady, userId]);
 
   useEffect(() => {
     return () => {

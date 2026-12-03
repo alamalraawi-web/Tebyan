@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
 import App from "./App.js";
+import { readCachedUserPreferences } from "./lib/userPreferences.js";
 import "./lib/aiLocalHistory.js"; // Clean expired AI histories at app startup, even outside chat pages.
 
 import "./index.css";
@@ -20,27 +21,8 @@ if (!rootElement) {
   نقرأ الإعدادات قبل أول Render لمنع وميض الوضع النهاري
   إذا كان المستخدم قد اختار الوضع الليلي مسبقاً.
 */
-const SETTINGS_STORAGE_KEY = "tibyan-app-settings-v1";
-
-const DEFAULT_SETTINGS = {
-  language: "ar",
-  theme: "system",
-  largeText: false,
-  highContrast: false,
-  reducedMotion: false,
-  dataSaver: false,
-  hideSensitivePreview: true,
-};
-
 function readInitialSettings() {
-  try {
-    const stored = JSON.parse(
-      window.localStorage.getItem(SETTINGS_STORAGE_KEY) || "{}"
-    );
-    return { ...DEFAULT_SETTINGS, ...stored };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
+  return readCachedUserPreferences();
 }
 
 function applyInitialSettings() {

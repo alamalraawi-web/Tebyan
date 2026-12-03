@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getCurrentUser } from "../auth/authStore.js";
 import { supabase } from "../lib/supabaseClient.js";
+import { getTibyanLanguageInstruction } from "../lib/language.js";
 import { useAiHistory, beginAiTurn, isAiTurnCurrent, appendAiReply } from "../lib/aiLocalHistory.js";
 
 // AI requests go through an authenticated server function. Never expose provider keys in VITE_*.
@@ -904,7 +905,8 @@ export default function TibyanAI({ variant = "global-header" }) {
         systemInstruction: {
           parts: [{ text: `${TIBYAN_AI_SYSTEM_PROMPT}
 
-${buildTibyanSiteContext()}` }],
+${buildTibyanSiteContext()}
+${getTibyanLanguageInstruction()}` }],
         },
         contents: requestMessages,
         generationConfig: {

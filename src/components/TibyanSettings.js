@@ -3,9 +3,13 @@ import { useNavigate } from "react-router-dom";
 import TibyanHeader, { TibyanLogo } from "./TibyanHeader";
 import { getCurrentUser, logout as logoutAuth, updateCurrentUser } from "../auth/authStore.js";
 import { supabase } from "../lib/supabaseClient.js";
-
-const SETTINGS_STORAGE_KEY = "tibyan-app-settings-v1";
-const PROFILE_STORAGE_KEY = "tebyan-profile";
+import {
+  cacheUserPreferences,
+  loadCurrentUserPreferences,
+  patchCurrentUserPreferences,
+  readCachedUserPreferences,
+  saveCurrentUserPreferences,
+} from "../lib/userPreferences.js";
 
 const DEFAULT_PROFILE = {
   fullName: "",
@@ -43,6 +47,51 @@ const LANGUAGES = [
   { code: "tr", name: "Türkçe", short: "TR", dir: "ltr" },
   { code: "zh", name: "中文（简体）", short: "中文", dir: "ltr" },
 ];
+
+const LANGUAGE_STATUS = {
+  ar: {
+    preparing: "جارٍ تفعيل العربية...",
+    ready: "تم تفعيل العربية.",
+    partial: "تم تفعيل اللغة، لكن بعض النصوص قد تبقى بلغتها الأصلية.",
+    unavailable: "تعذر تفعيل اللغة المطلوبة.",
+  },
+  en: {
+    preparing: "Preparing on-device translation...",
+    ready: "Translation is ready. Pages and new assistant replies will use the selected language.",
+    partial: "The main translation is ready, but some English or Arabic text may remain untranslated.",
+    unavailable: "This browser does not support full on-device translation. Some text may remain untranslated.",
+  },
+  fr: {
+    preparing: "Préparation de la traduction sur l’appareil...",
+    ready: "La traduction est prête. Les pages et les nouvelles réponses utiliseront cette langue.",
+    partial: "La traduction principale est prête, mais certains textes peuvent rester dans leur langue d’origine.",
+    unavailable: "Ce navigateur ne prend pas en charge la traduction locale complète. Certains textes peuvent rester non traduits.",
+  },
+  es: {
+    preparing: "Preparando la traducción en el dispositivo...",
+    ready: "La traducción está lista. Las páginas y las nuevas respuestas usarán el idioma seleccionado.",
+    partial: "La traducción principal está lista, pero algunos textos pueden permanecer en su idioma original.",
+    unavailable: "Este navegador no admite la traducción local completa. Algunos textos podrían quedar sin traducir.",
+  },
+  de: {
+    preparing: "Geräteinterne Übersetzung wird vorbereitet...",
+    ready: "Die Übersetzung ist bereit. Seiten und neue Assistentenantworten verwenden die ausgewählte Sprache.",
+    partial: "Die Hauptübersetzung ist bereit, aber einige Texte können in ihrer Ursprungssprache bleiben.",
+    unavailable: "Dieser Browser unterstützt keine vollständige lokale Übersetzung. Einige Texte bleiben möglicherweise unübersetzt.",
+  },
+  tr: {
+    preparing: "Cihaz içi çeviri hazırlanıyor...",
+    ready: "Çeviri hazır. Sayfalar ve yeni asistan yanıtları seçilen dili kullanacak.",
+    partial: "Ana çeviri hazır, ancak bazı metinler kaynak dilinde kalabilir.",
+    unavailable: "Bu tarayıcı tam cihaz içi çeviriyi desteklemiyor. Bazı metinler çevrilmeden kalabilir.",
+  },
+  zh: {
+    preparing: "正在准备设备端翻译...",
+    ready: "翻译已就绪。页面和新的助手回复将使用所选语言。",
+    partial: "主要翻译已就绪，但部分文本可能仍保留原语言。",
+    unavailable: "此浏览器不支持完整的本地翻译，部分文本可能无法翻译。",
+  },
+};
 
 const TEXT = {
   ar: {
@@ -388,65 +437,14 @@ const TEXT = {
 };
 
 function loadSettings() {
-  if (typeof window === "undefined") return DEFAULT_SETTINGS;
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(`${SETTINGS_STORAGE_KEY}:${getCurrentUser()?.id || "signed-out"}`) || "{}");
-    return { ...DEFAULT_SETTINGS, ...stored };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
+  if (typeof window === "undefined") return { ...DEFAULT_SETTINGS };
+  return { ...DEFAULT_SETTINGS, ...readCachedUserPreferences() };
 }
 
 function loadProfile() {
-  if (typeof window === "undefined") return DEFAULT_PROFILE;
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(PROFILE_STORAGE_KEY) || "{}");
-    return {
-      ...DEFAULT_PROFILE,
-      ...stored,
-      fullName: stored.fullName || stored.name || "",
-    };
-  } catch {
-    return DEFAULT_PROFILE;
-  }
-}
-
-function settingsFromRow(row = {}) {
-  return {
-    ...DEFAULT_SETTINGS,
-    language: row.language ?? DEFAULT_SETTINGS.language,
-    theme: row.theme ?? DEFAULT_SETTINGS.theme,
-    notificationsEnabled: row.notifications_enabled ?? DEFAULT_SETTINGS.notificationsEnabled,
-    appointmentReminders: row.appointment_reminders ?? DEFAULT_SETTINGS.appointmentReminders,
-    reportNotifications: row.report_notifications ?? DEFAULT_SETTINGS.reportNotifications,
-    pharmacyNotifications: row.pharmacy_notifications ?? DEFAULT_SETTINGS.pharmacyNotifications,
-    lockOnBackground: row.lock_on_background ?? DEFAULT_SETTINGS.lockOnBackground,
-    hideSensitivePreview: row.hide_sensitive_preview ?? DEFAULT_SETTINGS.hideSensitivePreview,
-    largeText: row.large_text ?? DEFAULT_SETTINGS.largeText,
-    highContrast: row.high_contrast ?? DEFAULT_SETTINGS.highContrast,
-    reducedMotion: row.reduced_motion ?? DEFAULT_SETTINGS.reducedMotion,
-    dataSaver: row.data_saver ?? DEFAULT_SETTINGS.dataSaver,
-    autoSync: row.auto_sync ?? DEFAULT_SETTINGS.autoSync,
-  };
-}
-
-function settingsToRow(userId, value) {
-  return {
-    user_id: userId,
-    language: value.language,
-    theme: value.theme,
-    notifications_enabled: Boolean(value.notificationsEnabled),
-    appointment_reminders: Boolean(value.appointmentReminders),
-    report_notifications: Boolean(value.reportNotifications),
-    pharmacy_notifications: Boolean(value.pharmacyNotifications),
-    lock_on_background: Boolean(value.lockOnBackground),
-    hide_sensitive_preview: Boolean(value.hideSensitivePreview),
-    large_text: Boolean(value.largeText),
-    high_contrast: Boolean(value.highContrast),
-    reduced_motion: Boolean(value.reducedMotion),
-    data_saver: Boolean(value.dataSaver),
-    auto_sync: Boolean(value.autoSync),
-  };
+  // Profile details are loaded from Supabase; do not persist personal profile
+  // fields in browser-wide or per-device localStorage.
+  return { ...DEFAULT_PROFILE };
 }
 
 async function signedAvatarUrl(path) {
@@ -545,31 +543,31 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
   const [settings, setSettings] = useState(loadSettings);
   const [profile, setProfile] = useState(loadProfile);
   const [loadingAccount, setLoadingAccount] = useState(true);
+  const [languageStatus, setLanguageStatus] = useState("");
+  const [languageProgress, setLanguageProgress] = useState(0);
 
-  const publishSettings = (nextSettings, persist = true) => {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(`${SETTINGS_STORAGE_KEY}:${getCurrentUser()?.id || "signed-out"}`, JSON.stringify(nextSettings));
-      window.__TIBYAN_SETTINGS__ = nextSettings;
-      window.dispatchEvent(new CustomEvent("tibyan:settings-changed", { detail: nextSettings }));
+  const publishSettings = (nextSettings, persist = true, patch = null) => {
+    const user = getCurrentUser();
+    if (!user?.id) {
+      setProfileMessage("يجب تسجيل الدخول لحفظ تفضيلات الحساب.");
+      return;
     }
 
+    cacheUserPreferences(user.id, nextSettings, { dispatch: true });
+
     if (persist) {
-      const user = getCurrentUser();
-      if (user?.id) {
-        void supabase
-          .from("app_settings")
-          .upsert(settingsToRow(user.id, nextSettings), { onConflict: "user_id" })
-          .then(({ error }) => {
-            if (error) setProfileMessage("تعذر حفظ الإعدادات: " + error.message);
-          });
-      }
+      const saveTask = patch
+        ? patchCurrentUserPreferences(patch)
+        : saveCurrentUserPreferences(nextSettings);
+      void saveTask.catch((error) => {
+        setProfileMessage("تعذر حفظ الإعدادات في حسابك: " + (error?.message || "تحقق من الاتصال"));
+      });
     }
   };
 
   const publishProfile = async (nextProfile, persist = true) => {
     const storedProfile = { ...nextProfile, name: nextProfile.fullName };
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(storedProfile));
       window.__TIBYAN_PROFILE__ = storedProfile;
       window.dispatchEvent(new CustomEvent("tibyan:profile-changed", { detail: storedProfile }));
     }
@@ -591,23 +589,29 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
 
   useEffect(() => {
     let cancelled = false;
+    let requestId = 0;
 
     async function loadAccount() {
       const user = getCurrentUser();
+      const currentRequest = ++requestId;
+      profileEdit.current = false;
+      setLoadingAccount(true);
+      setProfileMessage("");
+      setProfile({ ...DEFAULT_PROFILE });
+      setSettings(readCachedUserPreferences(user?.id));
+
       if (!user?.id) {
         if (!cancelled) setLoadingAccount(false);
         return;
       }
 
       try {
-        const [{ data: settingsRow, error: settingsError }, { data: profileRow, error: profileError }] = await Promise.all([
-          supabase.from("app_settings").select("*").eq("user_id", user.id).maybeSingle(),
+        const [nextSettings, profileResult] = await Promise.all([
+          loadCurrentUserPreferences(),
           supabase.from("profiles").select("id,full_name,phone,birth_date,gender,city,avatar_path,cover_path,metadata").eq("id", user.id).single(),
         ]);
-        if (settingsError) throw settingsError;
+        const { data: profileRow, error: profileError } = profileResult;
         if (profileError) throw profileError;
-
-        const nextSettings = settingsFromRow(settingsRow || {});
         const [avatar, cover] = await Promise.all([
           signedAvatarUrl(profileRow?.avatar_path),
           signedAvatarUrl(profileRow?.cover_path),
@@ -626,7 +630,11 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
           coverPath: profileRow?.cover_path || "",
         };
 
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          currentRequest === requestId &&
+          getCurrentUser()?.id === user.id
+        ) {
           setSettings(nextSettings);
           setProfile(nextProfile);
           publishSettings(nextSettings, false);
@@ -634,22 +642,33 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
         }
       } catch (error) {
         console.error("تعذر تحميل إعدادات الحساب من Supabase:", error);
-        if (!cancelled) setProfileMessage("تعذر تحميل بعض بيانات الحساب. حاول التحديث.");
+        if (!cancelled && currentRequest === requestId) {
+          setProfileMessage("تعذر تحميل بعض بيانات الحساب. حاول التحديث.");
+        }
       } finally {
-        if (!cancelled) setLoadingAccount(false);
+        if (!cancelled && currentRequest === requestId) setLoadingAccount(false);
       }
     }
 
+    const onAuthChanged = () => { void loadAccount(); };
+    const onStorage = (event) => {
+      if (!event.key || event.key === "tebyan-session") void loadAccount();
+    };
+    window.addEventListener("tibyan:auth-changed", onAuthChanged);
+    window.addEventListener("storage", onStorage);
     void loadAccount();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      requestId += 1;
+      window.removeEventListener("tibyan:auth-changed", onAuthChanged);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const updateSetting = (key, value) => {
-    setSettings((current) => {
-      const next = { ...current, [key]: value };
-      publishSettings(next, true);
-      return next;
-    });
+    const next = { ...settings, [key]: value };
+    setSettings(next);
+    publishSettings(next, true, { [key]: value });
   };
 
   const profileEdit = useRef(false);
@@ -751,17 +770,36 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
     }
   };
 
-  const changeLanguage = (languageCode) => {
-    if (languageCode === settings.language) return;
+  const changeLanguage = async (languageCode) => {
+    const status = LANGUAGE_STATUS[languageCode] || LANGUAGE_STATUS.ar;
+    setLanguageStatus(status.preparing);
+    setLanguageProgress(0);
 
-    // جميع ترجمات صفحة الإعدادات موجودة مسبقًا داخل الملف،
-    // لذلك نغيّر اللغة مباشرة بدون تحميل أو انتظار.
-    updateSetting("language", languageCode);
+    if (languageCode !== settings.language) {
+      updateSetting("language", languageCode);
+    }
 
     if (typeof document !== "undefined") {
       const selectedLanguage = LANGUAGES.find((item) => item.code === languageCode);
       document.documentElement.lang = languageCode;
       document.documentElement.dir = selectedLanguage?.dir || "rtl";
+    }
+
+    try {
+      const prepareLanguage = window.__TIBYAN_PREPARE_LANGUAGE__;
+      if (typeof prepareLanguage !== "function") return;
+
+      const result = await prepareLanguage(languageCode, (progress) => {
+        setLanguageProgress(Math.round(Math.max(0, Math.min(1, Number(progress) || 0)) * 100));
+      });
+
+      if (!result?.ok) {
+        setLanguageStatus(status.unavailable);
+      } else {
+        setLanguageStatus(result.partial ? status.partial : status.ready);
+      }
+    } catch {
+      setLanguageStatus(status.unavailable);
     }
   };
 
@@ -864,7 +902,7 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
                 key={language.code}
                 type="button"
                 className={`tibyan-language-option ${settings.language === language.code ? "active" : ""}`}
-                onClick={() => changeLanguage(language.code)}
+                onClick={() => void changeLanguage(language.code)}
               >
                 <span className="tibyan-language-badge">{language.short}</span>
                 <strong>{language.name}</strong>
@@ -874,6 +912,12 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
               </button>
             ))}
           </div>
+          {languageStatus && (
+            <p className="tibyan-settings-hint" role="status" aria-live="polite">
+              {languageStatus}
+              {languageProgress > 0 && languageProgress < 100 ? ` ${languageProgress}%` : ""}
+            </p>
+          )}
         </>
       );
     }

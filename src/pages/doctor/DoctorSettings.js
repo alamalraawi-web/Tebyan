@@ -7,12 +7,13 @@ import {
 } from 'lucide-react';
 import { updateCurrentUser } from '../../auth/authStore';
 import { loadDoctorData, saveDoctorData } from '../../doctor/doctorStore';
+import { loadCurrentUserPreferences, patchCurrentUserPreferences, readCachedUserPreferences } from '../../lib/userPreferences.js';
 
 const defaults = {
   notifications: true, messageSound: true, vibration: true, consultationAlerts: true,
   appointmentReminders: true, reminderMinutes: '30', readReceipts: true, onlineStatus: true,
   autoDownloadImages: true, autoDownloadFiles: false, allowVoiceCalls: true, allowVideoCalls: true,
-  quietMode: false, quietFrom: '22:00', quietTo: '07:00', theme: 'light', language: 'ar',
+  quietMode: false, quietFrom: '22:00', quietTo: '07:00',
   compactMode: false, requirePin: false, consultationDuration: '30', instantConsultations: true,
 };
 
@@ -29,14 +30,61 @@ export default function DoctorSettings() {
   const [active, setActive] = useState('profile');
   const [saved, setSaved] = useState(false);
   const [prefs, setPrefs] = useState(() => ({ ...defaults, ...(loadDoctorData('settings') || {}) }));
+  const [appearance, setAppearance] = useState(readCachedUserPreferences);
 
   const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
   const busyRef=useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const reloadAppearance = () => {
+      setAppearance(readCachedUserPreferences());
+      void loadCurrentUserPreferences().then((next) => {
+        if (active) setAppearance(next);
+      });
+    };
+    const syncAppearance = (event) => {
+      if (active) setAppearance(event?.detail || readCachedUserPreferences());
+    };
+    reloadAppearance();
+    window.addEventListener('tibyan:settings-changed', syncAppearance);
+    window.addEventListener('tibyan:auth-changed', reloadAppearance);
+    const onStorage = (event) => {
+      if (event.key === 'tebyan-session') reloadAppearance();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      active = false;
+      window.removeEventListener('tibyan:settings-changed', syncAppearance);
+      window.removeEventListener('tibyan:auth-changed', reloadAppearance);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const set = async (key,value) => {
     if(busyRef.current)return; busyRef.current=true;setSaving(true);setSaveError('');
     const next={...prefs,[key]:value};
     try{if(await saveDoctorData('settings',next)){setPrefs(next);setSaved(true);}else setSaveError('تعذر حفظ الإعداد. لم يعتمد التغيير.');}
     finally{busyRef.current=false;setSaving(false);}
+  };
+  const setAppearancePreference = async (key, value) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setSaving(true);
+    setSaveError('');
+    const previous = appearance;
+    const next = { ...appearance, [key]: value };
+    setAppearance(next);
+    try {
+      const savedPreferences = await patchCurrentUserPreferences({ [key]: value });
+      setAppearance(savedPreferences);
+      setSaved(true);
+    } catch (error) {
+      setAppearance(previous);
+      setSaveError(error?.message || 'تعذر حفظ تفضيلات المظهر واللغة.');
+    } finally {
+      busyRef.current = false;
+      setSaving(false);
+    }
   };
   async function submitProfile(event) {
     event.preventDefault();if(busyRef.current)return;busyRef.current=true;setSaving(true);setSaved(false);setSaveError('');
@@ -107,8 +155,8 @@ export default function DoctorSettings() {
         </div>}
 
         {active === 'appearance' && <div className="settings-section"><div className="settings-section-head"><span><Palette /></span><div><h2>المظهر والتطبيق</h2><p>خيارات العرض واللغة.</p></div></div>
-          <SettingRow icon={Moon} title="مظهر التطبيق" description="اختر المظهر المناسب"><select className="mini-select" value={prefs.theme} onChange={(e) => set('theme', e.target.value)}><option value="light">فاتح</option><option value="system">حسب الجهاز</option><option value="dark">داكن</option></select></SettingRow>
-          <SettingRow icon={Languages} title="لغة الواجهة" description="لغة مساحة الطبيب"><select className="mini-select" value={prefs.language} onChange={(e) => set('language', e.target.value)}><option value="ar">العربية</option><option value="en">English</option></select></SettingRow>
+          <SettingRow icon={Moon} title="مظهر التطبيق" description="يُحفظ هذا الاختيار لحسابك ويُطبّق على جميع الصفحات"><select className="mini-select" value={appearance.theme} onChange={(e) => setAppearancePreference('theme', e.target.value)}><option value="light">فاتح</option><option value="system">حسب الجهاز</option><option value="dark">داكن</option></select></SettingRow>
+          <SettingRow icon={Languages} title="لغة الواجهة" description="لغة حسابك في جميع أجزاء تبيان"><select className="mini-select" value={appearance.language} onChange={(e) => setAppearancePreference('language', e.target.value)}><option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="tr">Türkçe</option><option value="zh">简体中文</option></select></SettingRow>
           <SettingRow icon={Smartphone} title="الوضع المضغوط" description="تقليل المسافات لإظهار محتوى أكثر"><Toggle checked={prefs.compactMode} onChange={(v) => set('compactMode', v)} /></SettingRow>
         </div>}
       </section>

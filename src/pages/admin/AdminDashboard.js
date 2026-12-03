@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   AlertCircle,
+  Languages,
+  Moon,
+  Palette,
   Apple,
   BarChart3,
   BellRing,
@@ -39,6 +42,8 @@ import {
 } from '../../admin/AdminControls.js';
 import { AdminAccountDialog } from '../../admin/AdminAccounts.js';
 import { AdminFacilitiesOverview } from '../../facility/AdminFacilities.js';
+import { readAdminPreferences, saveAdminPreference, ADMIN_PREFERENCES_EVENT } from '../../admin/adminPreferences.js';
+import { loadCurrentUserPreferences, patchCurrentUserPreferences, readCachedUserPreferences } from '../../lib/userPreferences.js';
 
 const EMPTY = {
   profiles: [], doctor_profiles: [], pharmacies: [], consultations: [], appointments: [],
@@ -126,15 +131,6 @@ function useAdminPagination(rows, resetKey) {
     visibleRows: rows.slice((page - 1) * 12, page * 12),
     pagination: { page, pageCount, onChange: setPage, total: rows.length },
   };
-}
-
-function readAdminPreference(key, fallback) {
-  try {
-    const value = window.localStorage.getItem(key);
-    return value == null ? fallback : value === '1';
-  } catch {
-    return fallback;
-  }
 }
 
 function SkeletonDashboard() {
@@ -474,29 +470,88 @@ function OperationsView({ data }) {
 }
 
 function SettingsView({ data }) {
-  const [compact, setCompact] = useState(() => readAdminPreference('tibyan-admin-compact', false));
-  const [motion, setMotion] = useState(() => readAdminPreference('tibyan-admin-motion', true));
+  const [compact, setCompact] = useState(() => readAdminPreferences().compact);
+  const [motion, setMotion] = useState(() => readAdminPreferences().motion);
+  const [preferenceError, setPreferenceError] = useState('');
+  const [appearance, setAppearance] = useState(readCachedUserPreferences);
+  const [appearanceSaving, setAppearanceSaving] = useState(false);
+  const [appearanceError, setAppearanceError] = useState('');
   useEffect(() => {
     document.documentElement.dataset.adminCompact = compact ? 'true' : '';
     document.documentElement.dataset.adminMotion = motion ? 'on' : 'off';
   }, [compact, motion]);
-  function save(key, value, setter) {
-    setter(value);
+  useEffect(() => {
+    let active = true;
+    const syncAppearance = (event) => {
+      if (active) setAppearance(event?.detail || readCachedUserPreferences());
+    };
+    void loadCurrentUserPreferences().then((current) => {
+      if (active) setAppearance(current);
+    });
+    window.addEventListener('tibyan:settings-changed', syncAppearance);
+    return () => {
+      active = false;
+      window.removeEventListener('tibyan:settings-changed', syncAppearance);
+    };
+  }, []);
+  useEffect(() => {
+    const sync = () => {
+      const current = readAdminPreferences();
+      setCompact(current.compact);
+      setMotion(current.motion);
+    };
+    window.addEventListener(ADMIN_PREFERENCES_EVENT, sync);
+    window.addEventListener('tibyan:settings-changed', sync);
+    window.addEventListener('tibyan:auth-changed', sync);
+    return () => {
+      window.removeEventListener(ADMIN_PREFERENCES_EVENT, sync);
+      window.removeEventListener('tibyan:settings-changed', sync);
+      window.removeEventListener('tibyan:auth-changed', sync);
+    };
+  }, []);
+  async function saveAppearance(key, value) {
+    if (appearanceSaving) return;
+    const previous = appearance;
+    const next = { ...appearance, [key]: value };
+    setAppearance(next);
+    setAppearanceSaving(true);
+    setAppearanceError('');
     try {
-      window.localStorage.setItem(key, value ? '1' : '0');
-    } catch {
-      // The current session still applies the preference if browser storage is unavailable.
+      setAppearance(await patchCurrentUserPreferences({ [key]: value }));
+    } catch (error) {
+      setAppearance(previous);
+      setAppearanceError(error?.message || 'تعذر حفظ لغة أو مظهر الحساب.');
+    } finally {
+      setAppearanceSaving(false);
     }
-    window.dispatchEvent(new Event('tibyan:admin-preferences'));
+  }
+  async function save(key, value, setter) {
+    const previous = key === 'compact' ? compact : motion;
+    setter(value);
+    setPreferenceError('');
+    try {
+      await saveAdminPreference(key, value);
+    } catch (error) {
+      setter(previous);
+      setPreferenceError(error?.message || 'تعذر حفظ التفضيل في حسابك.');
+    }
   }
   return (
     <div className="admin-settings-grid">
       <Panel title="تفضيلات لوحة الإدارة" subtitle="هذه الإعدادات تخص تجربة لوحة التحكم على هذا الجهاز" icon={Settings}>
         <div className="admin-settings-list">
-          <label><span className="admin-setting-icon"><BarChart3 /></span><div><strong>العرض المضغوط</strong><small>تقليل المسافات لعرض معلومات أكثر على الشاشات الكبيرة.</small></div><input type="checkbox" checked={compact} onChange={(e) => save('tibyan-admin-compact', e.target.checked, setCompact)} /></label>
-          <label><span className="admin-setting-icon"><Sparkles /></span><div><strong>الحركات البصرية</strong><small>تشغيل الحركات الهادئة في البطاقات ومؤشر نبض تبيان.</small></div><input type="checkbox" checked={motion} onChange={(e) => save('tibyan-admin-motion', e.target.checked, setMotion)} /></label>
+          <label><span className="admin-setting-icon"><BarChart3 /></span><div><strong>العرض المضغوط</strong><small>تقليل المسافات لعرض معلومات أكثر على الشاشات الكبيرة.</small></div><input type="checkbox" checked={compact} onChange={(e) => void save('compact', e.target.checked, setCompact)} /></label>
+          <label><span className="admin-setting-icon"><Sparkles /></span><div><strong>الحركات البصرية</strong><small>تشغيل الحركات الهادئة في البطاقات ومؤشر نبض تبيان.</small></div><input type="checkbox" checked={motion} onChange={(e) => void save('motion', e.target.checked, setMotion)} /></label>
         </div>
         <AdminRefreshPreferences />
+      </Panel>
+      <Panel title="المظهر واللغة" subtitle="تفضيلات شخصية محفوظة لحساب المدير الحالي" icon={Palette}>
+        <div className="admin-settings-list">
+          <label><span className="admin-setting-icon"><Moon /></span><div><strong>مظهر التطبيق</strong><small>يُطبّق على جميع صفحات حسابك.</small></div><select value={appearance.theme} disabled={appearanceSaving} onChange={(event) => void saveAppearance('theme', event.target.value)}><option value="light">نهاري</option><option value="dark">ليلي</option><option value="system">حسب الجهاز</option></select></label>
+          <label><span className="admin-setting-icon"><Languages /></span><div><strong>لغة التطبيق</strong><small>لغة حسابك وردود المساعدين.</small></div><select value={appearance.language} disabled={appearanceSaving} onChange={(event) => void saveAppearance('language', event.target.value)}><option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="tr">Türkçe</option><option value="zh">简体中文</option></select></label>
+        </div>
+        {appearanceSaving && <p role="status">جارٍ حفظ التفضيلات…</p>}
+        {appearanceError && <p className="admin-control-message error" role="alert">{appearanceError}</p>}
       </Panel>
       <Panel title="حالة الاتصال" subtitle="مصادر Supabase التي استطاعت لوحة الإدارة قراءتها" icon={ShieldCheck}>
         <div className="admin-connection-score"><div><strong>{data.connectedCount}</strong><span>من {data.sourceCount}</span></div><p>{data.connectedCount === data.sourceCount ? 'كل مصادر البيانات المطلوبة متصلة وجاهزة.' : 'بعض الجداول محمية أو غير متاحة لهذا الحساب. راجع سياسات RLS لحساب الإدارة.'}</p></div>

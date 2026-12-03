@@ -318,11 +318,25 @@ export function AdminRefreshPreferences() {
   useEffect(() => {
     const sync = () => setSeconds(readAdminPreferences().refreshSeconds);
     window.addEventListener(ADMIN_PREFERENCES_EVENT, sync);
-    return () => window.removeEventListener(ADMIN_PREFERENCES_EVENT, sync);
+    window.addEventListener('tibyan:settings-changed', sync);
+    window.addEventListener('tibyan:auth-changed', sync);
+    return () => {
+      window.removeEventListener(ADMIN_PREFERENCES_EVENT, sync);
+      window.removeEventListener('tibyan:settings-changed', sync);
+      window.removeEventListener('tibyan:auth-changed', sync);
+    };
   }, []);
-  function change(event) {
-    try { saveAdminRefresh(Number(event.target.value)); setError(''); }
-    catch { setError('تعذر حفظ التفضيل على هذا الجهاز.'); }
+  async function change(event) {
+    const next = Number(event.target.value);
+    const previous = seconds;
+    setSeconds(next);
+    try {
+      await saveAdminRefresh(next);
+      setError('');
+    } catch {
+      setSeconds(previous);
+      setError('تعذر حفظ التفضيل في حسابك.');
+    }
   }
   return <div className="admin-control-refresh-setting"><label htmlFor="admin-refresh-interval"><span className="admin-setting-icon"><RefreshCw /></span><span><strong>التحديث التلقائي</strong><small>تحديث البيانات أثناء فتح اللوحة.</small></span><select id="admin-refresh-interval" value={seconds} onChange={change}><option value={0}>يدوي</option><option value={30}>كل 30 ثانية</option><option value={60}>كل دقيقة</option><option value={300}>كل 5 دقائق</option></select></label>{error && <p role="alert" className="admin-control-message error">{error}</p>}</div>;
 }
