@@ -17,3 +17,15 @@ const pixels=(w,h,fn)=>Uint8ClampedArray.from({length:w*h*4},(_,i)=>i%4===3?255:
 test('quality: flat black rejected',()=>{const q=measurePixels(pixels(32,32,()=>0),32,32,320,320);assert.equal(q.pass,false);assert.equal(q.lightOK,false);assert.equal(q.sharpOK,false);});
 test('quality: balanced texture accepted, undersized rejected',()=>{const data=pixels(32,32,(x,y)=>(x+y)%2?80:170);assert.equal(measurePixels(data,32,32,320,320).pass,true);assert.equal(measurePixels(data,32,32,100,320).pass,false);});
 test('no timer based fake prediction in LabsPage',()=>{const code=fs.readFileSync(new URL('../src/pages/LabsPage.js',import.meta.url),'utf8');assert.ok(code.includes('await analyzeSkinPhoto'));assert.ok(!code.includes('confidence: "87%"'));assert.ok(!code.includes('analysisTimerRef'));assert.ok(code.includes('skinDemoEnabled'));});
+
+
+import {packSkinRgb} from '../src/lib/imageQuality.js';
+test('exact RGB upload size and channel order',()=>{
+  const rgba=new Uint8ClampedArray(224*224*4);rgba.set([17,128,255,13,1,2,3,4]);
+  const rgb=packSkinRgb(rgba);assert.equal(rgb.length,150528);assert.deepEqual([...rgb.slice(0,6)],[17,128,255,1,2,3]);
+  assert.throws(()=>packSkinRgb(new Uint8Array(3)));
+});
+test('skin client uses server route, not browser model',()=>{
+  const code=fs.readFileSync(new URL('../src/lib/skinAI.js',import.meta.url),'utf8');
+  assert.ok(code.includes("fetch('/api/skin'"));assert.ok(!code.includes('new Worker('));assert.ok(!code.includes('WebAssembly'));
+});

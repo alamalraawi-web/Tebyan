@@ -387,7 +387,7 @@ function AccountLabsPage({ userId }) {
     if (exam.id !== "skin" || !skinDemoEnabled || !researchConsent || !quality?.pass || busyRef.current || loading) return;
     const token = runRef.current;
     busyRef.current = true;
-    setLoading(true); setError(""); setStage("جاري تجهيز الصورة محليًا…");
+    setLoading(true); setError(""); setStage("جاري تجهيز الصورة…");
     try {
       const classes = await analyzeSkinPhoto(img, text => { if (token === runRef.current) setStage(text); });
       if (token !== runRef.current) return;
@@ -397,7 +397,7 @@ function AccountLabsPage({ userId }) {
         quality: "مقبولة تقنيًا", confidence: "غير معايرة", priority: "نتيجة بحثية فقط",
         items: [
           "التصنيفات ناتجة عن نموذج ViT غير معتمد سريريًا؛ لا تحدد المرض أو شدة الحالة.",
-          "النموذج يحلل الصورة فقط. الملاحظات وصور المتابعة لا تدخل في التصنيف.",
+          "النموذج يحلل نسخة مصغرة من الصورة على الخادم فقط. الملاحظات وصور المتابعة لا تدخل في التصنيف.",
           "لا تعتمد على أي فئة لإثبات مرض أو نفيه، ولا تؤخر طلب الرعاية الطبية بسبب النتيجة."
         ],
         note, timelineCount: timelineEnabled ? timeline.length : 0,
@@ -576,7 +576,7 @@ function AccountLabsPage({ userId }) {
               </div>
             </section>
 
-            <div className="resultWarning" role="note"><Alert /> نسخة تعليمية غير معتمدة سريريًا. استخدم صورًا اختبارية غير شخصية فقط، ولا تستخدم النتائج لتشخيص المرضى أو اتخاذ قرار علاجي. لا تُرسل الصورة إلى خادم تحليل.</div>
+            <div className="resultWarning" role="note"><Alert /> نسخة تعليمية غير معتمدة سريريًا. استخدم صورًا اختبارية غير شخصية فقط، ولا تستخدم النتائج لتشخيص المرضى أو اتخاذ قرار علاجي. تُرسل نسخة مصغرة من الصورة إلى خادم تبيان للتحليل دون رفع الملف الأصلي.</div>
             {!skinDemoEnabled && <div className="stageMessage"><Info /><span><b>التحليل البحثي غير مفعّل</b><small>هذه النسخة لا تقدم تشخيصًا. يمكن للمطور تفعيل التجربة في بيئة اختبار خاصة.</small></span></div>}
             <section className="stepper" aria-label="مراحل الفحص">
               {["إضافة الصورة", "المعلومات", "فحص الجودة", "النتيجة"].map((label, index) => {
@@ -714,7 +714,7 @@ function AccountLabsPage({ userId }) {
                     <>
                       <label className="field" style={{display:"flex",alignItems:"center",gap:8,margin:"12px 0"}}>
                         <input type="checkbox" checked={researchConsent} onChange={e=>setResearchConsent(e.target.checked)} />
-                        <span>أؤكد أن الصورة اختبارية غير شخصية، وأفهم أن النتائج بحثية غير تشخيصية.</span>
+                        <span>أؤكد أن الصورة اختبارية غير شخصية، وأوافق على إرسال نسخة مصغرة منها إلى خادم تبيان للتحليل، وأفهم أن النتائج بحثية غير تشخيصية.</span>
                       </label>
                       <button className="widePrimary" disabled={!researchConsent} onClick={analyze}>تشغيل التصنيف البحثي <Brain /></button>
                     </>
@@ -723,8 +723,8 @@ function AccountLabsPage({ userId }) {
                   {loading && (
                     <div className="analysisProgress" aria-live="polite">
                       <div><span><Brain /><b>{stage}</b></span></div>
-                      <small>التحميل الأول كبير وقد يستغرق وقتًا. لا تُرسل الصورة خارج الجهاز.</small>
-                      <button className="secondaryButton" onClick={()=>{invalidateAnalysis();setLoading(false);setStage("");}}>إلغاء</button>
+                      <small>يعمل النموذج على الخادم دون تنزيله إلى جهازك. قد تستغرق تهيئة الخادم الأولية وقتًا أطول.</small>
+                      <button className="secondaryButton" onClick={()=>{invalidateAnalysis();setLoading(false);setStage("");}}>إلغاء الانتظار</button>
                     </div>
                   )}
 

@@ -45,3 +45,16 @@ export async function checkPhotoQuality(src) {
   const w=Math.max(3,Math.round(image.naturalWidth*scale)), h=Math.max(3,Math.round(image.naturalHeight*scale));
   return measurePixels(photoPixels(image,w,h),w,h,image.naturalWidth,image.naturalHeight);
 }
+
+
+// Strip the alpha channel after the existing browser resize. No original file or EXIF is uploaded.
+export function packSkinRgb(rgba) {
+  if (!rgba || rgba.length !== 224 * 224 * 4) throw new Error('بيانات الصورة غير مطابقة.');
+  const rgb = new Uint8Array(224 * 224 * 3);
+  for (let i = 0; i < 224 * 224; i++) {
+    rgb[i * 3] = rgba[i * 4];
+    rgb[i * 3 + 1] = rgba[i * 4 + 1];
+    rgb[i * 3 + 2] = rgba[i * 4 + 2];
+  }
+  return rgb;
+}
