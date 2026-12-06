@@ -1,54 +1,63 @@
-import { decodePhoto, photoPixels } from './imageQuality.js';
+import { decodePhoto, photoPixels, packSkinRgb } from './imageQuality.js';
 import { describeScores } from './skinDiseases.js';
+import { supabase } from './supabaseClient.js';
 
-// This flag is a build-time safety switch for educational preview deployments only.
+// Build-time visibility only; the API separately enforces authentication and its own preview gate.
 export const skinDemoEnabled = import.meta.env.VITE_TIBYAN_SKIN_DEMO === 'true';
-let worker = null;
-let busy = false;
-let generation=0;
-let cancelCurrent = null;
+let active = null;
 
 export function cancelSkinAnalysis() {
-  generation++;
-  busy=false;
-  if(cancelCurrent) cancelCurrent();
-  if(worker) worker.terminate();
-  worker=null;
+  if (active) active.abort();
+  active = null;
 }
 
 export async function analyzeSkinPhoto(src, onStage = () => {}) {
   if (!skinDemoEnabled) throw new Error('التجربة التعليمية غير مفعلة في هذا الإصدار.');
-  if(busy) throw new Error('يوجد تحليل قيد التنفيذ.');
-  busy=true;
-  const token=++generation;
+  if (active) throw new Error('يوجد تحليل قيد التنفيذ.');
+  const controller = new AbortController();
+  active = controller;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 75000);
+  const ensureActive = () => { if (controller.signal.aborted || active !== controller) throw new Error('تم إلغاء التحليل.'); };
   try {
-    if(!window.Worker || !window.WebAssembly) throw new Error('المتصفح لا يدعم النموذج المحلي. جرّب Chrome أو Edge حديثًا.');
-    const image=await decodePhoto(src);
-    if(token!==generation) throw new Error("تم إلغاء التحليل.");
-    // Original processor: RGB, resize 224x224, rescale /255, mean/std 0.5.
-    const pixels=photoPixels(image,224,224);
-    const input=new Float32Array(3*224*224), n=224*224;
-    for(let i=0;i<n;i++) for(let c=0;c<3;c++) input[c*n+i]=pixels[i*4+c]/127.5-1;
-    const workerURL=new URL(`${import.meta.env.BASE_URL}tibyan-ai/skin.worker.js`,window.location.origin);
-    if(!worker) worker=new Worker(workerURL,{name:'tibyan-skin-research',type:'module'});
-    const activeWorker=worker;
-    const scores=await new Promise((resolve,reject)=>{
-      let timer;
-      const cleanup=()=>{ clearTimeout(timer); activeWorker.removeEventListener('message',message); activeWorker.removeEventListener('error',error); cancelCurrent=null; };
-      const fail=(msg)=>{cleanup();activeWorker.terminate(); if(worker===activeWorker) worker=null; reject(new Error(msg));};
-      function message(e) {
-        const data=e.data;
-        if(data.type==='stage') onStage(data.text);
-        else if(data.type==='result'){cleanup();resolve(data.scores);}
-        else if(data.type==='error') fail(data.message);
-      }
-      function error(){fail('تعذر تشغيل محرك الذكاء الاصطناعي. تحقق من تثبيت الملفات وتوافق المتصفح.');}
-      cancelCurrent=()=>fail('تم إلغاء التحليل.');
-      activeWorker.addEventListener('message',message);
-      activeWorker.addEventListener('error',error);
-      timer=setTimeout(()=>fail('استغرق التحليل وقتًا طويلًا. تحقق من الاتصال والذاكرة وحاول مجددًا.'),300000);
-      try { activeWorker.postMessage({input:input.buffer},[input.buffer]); } catch { fail("تعذر نقل الصورة إلى محرك التحليل."); }
+    onStage('جاري تجهيز الصورة…');
+    const image = await decodePhoto(src);
+    ensureActive();
+    // Keep the same browser resize and RGB pixel values; send only 224x224 RGB bytes.
+    const rgb = packSkinRgb(photoPixels(image, 224, 224));
+    const { data, error } = await supabase.auth.getSession();
+    ensureActive();
+    if (error || !data?.session?.access_token) throw new Error('سجّل الدخول مجددًا لإجراء الفحص البحثي.');
+    onStage('جاري تحليل الصورة على خادم تبيان…');
+    const response = await fetch('/api/skin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Authorization': `Bearer ${data.session.access_token}`,
+        'X-Tibyan-Research-Consent': '1'
+      },
+      body: rgb,
+      cache: 'no-store',
+      signal: controller.signal
     });
-    return describeScores(scores);
-  } finally {if(token===generation) busy=false;}
+    ensureActive();
+    if (!response.headers.get('content-type')?.includes('application/json')) {
+      throw new Error('خدمة التحليل غير متاحة. تحقق من نشر /api/skin على Vercel.');
+    }
+    const result = await response.json();
+    ensureActive();
+    if (!response.ok || result?.ok !== true) {
+      throw new Error(typeof result?.error === 'string' ? result.error : 'تعذر تشغيل الفحص البحثي.');
+    }
+    if (result.modelVersion !== 'vit-skin-q8-v1') throw new Error('إصدار النموذج غير مطابق. لم يتم إنشاء تقرير.');
+    return describeScores(result.scores);
+  } catch (error) {
+    if (timedOut) throw new Error('استغرق الخادم وقتًا طويلًا. حاول مرة أخرى بعد قليل.');
+    if (controller.signal.aborted) throw new Error('تم إلغاء التحليل.');
+    if (error instanceof TypeError) throw new Error('تعذر الاتصال بخادم تبيان. تحقق من الإنترنت وحاول مجددًا.');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (active === controller) active = null;
+  }
 }
