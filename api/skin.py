@@ -5,6 +5,8 @@ import hashlib
 import hmac
 import json
 import os
+import re
+import tempfile
 import threading
 import time
 from urllib.error import HTTPError, URLError
@@ -64,8 +66,7 @@ def authenticate(header):
     return user_id
 
 
-def verify_model(directory):
-    path = directory / "model_quantized.onnx"
+def read_model_manifest(directory):
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
     proc = json.loads((directory / "preprocessor_config.json").read_text(encoding="utf-8"))
@@ -78,6 +79,17 @@ def verify_model(directory):
         proc.get("image_mean") != [0.5]*3 or proc.get("image_std") != [0.5]*3 or
         abs(float(proc.get("rescale_factor", 0))-1/255) > 1e-9 or proc.get("resample") != 2):
         raise ValueError("Model preprocessing mismatch")
+    expected_size = manifest.get("bytes")
+    expected_hash = manifest.get("sha256", "")
+    if (type(expected_size) is not int or not 0 < expected_size <= 100 * 1024 * 1024 or
+        not isinstance(expected_hash, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", expected_hash)):
+        raise ValueError("Invalid model manifest size or digest")
+    return manifest
+
+
+def verify_model(directory, path=None):
+    manifest = read_model_manifest(directory)
+    path = directory / "model_quantized.onnx" if path is None else Path(path)
     if path.stat().st_size != manifest.get("bytes"):
         raise ValueError("Model size mismatch")
     digest = hashlib.sha256()
@@ -89,11 +101,68 @@ def verify_model(directory):
     return path
 
 
+def resolve_model_file(directory):
+    """Use the local model in development; fetch only verified weights on Vercel."""
+    manifest = read_model_manifest(directory)
+    local_path = directory / "model_quantized.onnx"
+    if local_path.is_file():
+        return verify_model(directory, local_path)
+
+    expected_size = manifest["bytes"]
+    expected_hash = manifest["sha256"].lower()
+    # Cache is per function instance, not permanent storage. Never store patient images here.
+    cache_dir = Path(tempfile.gettempdir()) / ("tibyan-skin-" + expected_hash)
+    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    cached = cache_dir / "model_quantized.onnx"
+    if cached.is_file():
+        try:
+            return verify_model(directory, cached)
+        except (ValueError, OSError):
+            cached.unlink(missing_ok=True)
+
+    # Only this repository and a full immutable commit SHA are accepted.
+    revision = os.environ.get("TIBYAN_SKIN_MODEL_COMMIT", "").strip()
+    if not re.fullmatch(r"[a-fA-F0-9]{40}", revision):
+        raise ApiError(503, "MODEL_SETUP", "إعداد معرّف نسخة النموذج على الخادم غير مكتمل.")
+    url = ("https://raw.githubusercontent.com/alamalraawi-web/Tebyan/" + revision +
+           "/server_models/skin/model_quantized.onnx")
+    req = Request(url, headers={"Accept": "application/octet-stream", "User-Agent": "TIBYAN-Skin/1.0"})
+    tmp_path = None
+    try:
+        deadline = time.monotonic() + 40
+        total = 0
+        digest = hashlib.sha256()
+        with tempfile.NamedTemporaryFile(dir=cache_dir, prefix="model-", suffix=".part", delete=False) as out:
+            tmp_path = Path(out.name)
+            with build_opener(NoRedirect()).open(req, timeout=10) as response:
+                while True:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("Model download exceeded time budget")
+                    chunk = response.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > expected_size:
+                        raise ValueError("Downloaded model too large")
+                    digest.update(chunk)
+                    out.write(chunk)
+        if total != expected_size or not hmac.compare_digest(digest.hexdigest(), expected_hash):
+            raise ValueError("Downloaded model checksum or size mismatch")
+        os.replace(tmp_path, cached)
+        return cached
+    except (OSError, URLError, ValueError) as exc:
+        print("Tibyan model download failure:", type(exc).__name__, flush=True)
+        raise ApiError(503, "MODEL_DOWNLOAD", "تعذر تجهيز النموذج على الخادم. حاول مجددًا لاحقًا.") from None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
 def get_session():
     global _session
     if _session is None:
         import onnxruntime as ort
-        path = verify_model(MODEL_DIR)
+        path = resolve_model_file(MODEL_DIR)
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1

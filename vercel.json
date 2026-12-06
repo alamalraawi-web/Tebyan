@@ -8,8 +8,8 @@
   "functions": {
     "api/skin.py": {
       "maxDuration": 60,
-      "excludeFiles": "{public/**,src/**,dist/**,node_modules/**,Tebyan/**,.git/**,.venv/**,skin-local-backup/**,tests/**,scripts/**,supabase/**,**/*.zip,**/*.ipynb,.env*}",
-      "includeFiles": "server_models/skin/**"
+      "excludeFiles": "{public/**,src/**,dist/**,node_modules/**,Tebyan/**,.git/**,.venv/**,skin-local-backup/**,tests/**,scripts/**,supabase/**,**/*.zip,**/*.ipynb,.env*,**/*.onnx}",
+      "includeFiles": "server_models/skin/*.{json,txt,md}"
     }
   }
 }

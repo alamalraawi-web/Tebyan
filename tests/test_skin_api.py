@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import hashlib
 import http.client
@@ -68,6 +69,36 @@ class SkinApiTests(unittest.TestCase):
             self.assertEqual(skin.verify_model(root),root/'model_quantized.onnx')
             (root/'model_quantized.onnx').write_bytes(b'x'*len(fake))
             with self.assertRaises(ValueError): skin.verify_model(root)
+
+    def test_download_model_verified_and_cached(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'metadata'; root.mkdir()
+            payload = b'synthetic-model-bytes'
+            manifest = {'source':'LaurianeMD/vit-skin-disease','revision':'1b4fcca-test','format':'onnx-int8','labels':skin.LABELS,'bytes':len(payload),'sha256':hashlib.sha256(payload).hexdigest()}
+            (root/'manifest.json').write_text(json.dumps(manifest))
+            (root/'config.json').write_text(json.dumps({'id2label':dict(enumerate(skin.LABELS))}))
+            (root/'preprocessor_config.json').write_text(json.dumps({'size':{'height':224,'width':224},'image_mean':[.5]*3,'image_std':[.5]*3,'rescale_factor':1/255,'resample':2}))
+            opener = Mock()
+            opener.open.return_value = io.BytesIO(payload)
+            with patch.dict(os.environ, {'TIBYAN_SKIN_MODEL_COMMIT':'a'*40}, clear=True), patch.object(skin.tempfile, 'gettempdir', return_value=tmp), patch.object(skin, 'build_opener', return_value=opener):
+                downloaded = skin.resolve_model_file(root)
+                self.assertEqual(downloaded.read_bytes(), payload)
+                self.assertEqual(skin.resolve_model_file(root), downloaded)
+                self.assertEqual(opener.open.call_count, 1)
+                self.assertEqual(opener.open.call_args.args[0].full_url, 'https://raw.githubusercontent.com/alamalraawi-web/Tebyan/' + 'a'*40 + '/server_models/skin/model_quantized.onnx')
+                # A bad or oversized response must not be cached or used.
+                for bad in [b'bad', b'x'*len(payload), payload+b'x']:
+                    downloaded.unlink(missing_ok=True)
+                    opener.open.return_value = io.BytesIO(bad)
+                    with self.assertRaises(skin.ApiError) as e:
+                        skin.resolve_model_file(root)
+                    self.assertEqual(e.exception.code, 'MODEL_DOWNLOAD')
+                    self.assertFalse(downloaded.exists())
+                    self.assertFalse(list(downloaded.parent.glob('*.part')))
+                os.environ['TIBYAN_SKIN_MODEL_COMMIT'] = 'main'
+                with self.assertRaises(skin.ApiError) as e:
+                    skin.resolve_model_file(root)
+                self.assertEqual(e.exception.code, 'MODEL_SETUP')
 
     def test_inference_contract_with_mock_session(self):
         fake=Mock(); fake.run.return_value=[np.arange(22).reshape(1,22)]
