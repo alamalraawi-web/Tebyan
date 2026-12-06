@@ -1,8 +1,15 @@
 {
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api(?:/|$)).*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/skin.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{public/**,src/**,dist/**,node_modules/**,Tebyan/**,.git/**,.venv/**,skin-local-backup/**,tests/**,scripts/**,supabase/**,**/*.zip,**/*.ipynb,.env*}",
+      "includeFiles": "server_models/skin/**"
+    }
+  }
 }

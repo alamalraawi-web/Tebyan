@@ -7,9 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "predev": "node scripts/prepare-skin-runtime.mjs",
-    "prebuild": "node scripts/prepare-skin-runtime.mjs",
-    "test:skin": "node --test tests/skin.test.mjs"
+    "prebuild": "node scripts/check-skin-server-model.mjs",
+    "test:skin": "node --test tests/skin.test.mjs",
+    "skin:migrate": "node scripts/move-skin-model.mjs",
+    "test:skin:server": "python -m unittest discover -s tests -p test_skin_api.py"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",
