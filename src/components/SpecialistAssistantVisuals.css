@@ -1,0 +1,449 @@
+/* Isolated visual skin copied from TibyanAI; selectors and animations have their own namespace. */
+/* The original global assistant and unrelated pages retain their own styles. */
+
+
+        .tibyan-specialist-ai3d-icon{
+          position:relative;
+          width:48px;
+          height:48px;
+          display:inline-grid;
+          place-items:center;
+          overflow:visible;
+          perspective:260px;
+          transform-style:preserve-3d;
+          vertical-align:middle;
+        }
+
+        .tibyan-specialist-ai3d-scene{
+          position:relative;
+          width:40px;
+          height:40px;
+          display:block;
+          transform-style:preserve-3d;
+          perspective:260px;
+        }
+
+        .tibyan-specialist-ai3d-head{
+          position:absolute;
+          inset:5px;
+          transform-style:preserve-3d;
+          transform-origin:50% 50%;
+          animation:tibyanSpecialistAi3dTurn 5s cubic-bezier(.4,0,.2,1) infinite;
+          will-change:transform;
+        }
+
+        .tibyan-specialist-ai3d-face{
+          position:absolute;
+          left:50%;
+          top:50%;
+          display:block;
+          box-sizing:border-box;
+          backface-visibility:hidden;
+          transform-style:preserve-3d;
+        }
+
+        .tibyan-specialist-ai3d-front,
+        .tibyan-specialist-ai3d-back{
+          width:30px;
+          height:32px;
+          margin-left:-15px;
+          margin-top:-16px;
+          border:1px solid rgba(114,151,182,.75);
+          border-radius:11px;
+          background:
+            radial-gradient(circle at 35% 20%,#fff 0 20%,#f8fbff 42%,#deebf5 78%,#cbddeb 100%);
+          box-shadow:
+            inset 0 1px 0 rgba(255,255,255,.96),
+            inset -4px -5px 8px rgba(77,118,153,.10),
+            0 3px 8px rgba(4,63,121,.18);
+        }
+
+        .tibyan-specialist-ai3d-front{transform:translateZ(7px)}
+        .tibyan-specialist-ai3d-back{
+          transform:rotateY(180deg) translateZ(7px);
+          background:
+            radial-gradient(circle at 45% 25%,#fff 0 18%,#eef5fb 48%,#d2e1ed 82%,#bdcfdf 100%);
+        }
+
+        .tibyan-specialist-ai3d-left,
+        .tibyan-specialist-ai3d-right{
+          width:14px;
+          height:29px;
+          margin-left:-7px;
+          margin-top:-14.5px;
+          border:1px solid rgba(109,145,176,.72);
+          border-radius:7px;
+          background:linear-gradient(90deg,#c7d9e7,#f8fbff 48%,#d9e7f1);
+          box-shadow:inset 0 0 6px rgba(64,103,138,.10);
+        }
+
+        .tibyan-specialist-ai3d-left{transform:rotateY(-90deg) translateZ(15px)}
+        .tibyan-specialist-ai3d-right{transform:rotateY(90deg) translateZ(15px)}
+
+        .tibyan-specialist-ai3d-top{
+          width:26px;
+          height:14px;
+          margin-left:-13px;
+          margin-top:-7px;
+          border:1px solid rgba(121,157,185,.56);
+          border-radius:8px;
+          background:linear-gradient(180deg,#fff,#e6f0f7);
+          transform:rotateX(90deg) translateZ(16px);
+        }
+
+        .tibyan-specialist-ai3d-screen{
+          position:absolute;
+          left:50%;
+          top:50%;
+          width:23px;
+          height:23px;
+          margin-left:-11.5px;
+          margin-top:-10.5px;
+          overflow:hidden;
+          border:1px solid rgba(20,67,118,.9);
+          border-radius:8px;
+          background:
+            radial-gradient(circle at 50% 35%,rgba(19,55,114,.85),transparent 55%),
+            linear-gradient(145deg,#0b285f,#061844 58%,#020b25);
+          box-shadow:
+            inset 0 0 8px rgba(22,95,165,.24),
+            0 0 0 1px rgba(255,255,255,.14);
+          transform:translateZ(1px);
+        }
+
+        .tibyan-specialist-ai3d-shine{
+          position:absolute;
+          top:3px;
+          left:6px;
+          width:12px;
+          height:4px;
+          border-radius:999px;
+          background:linear-gradient(90deg,rgba(255,255,255,.92),rgba(255,255,255,.05));
+          filter:blur(.2px);
+          opacity:.9;
+          transform:translateZ(1.5px);
+        }
+
+        .tibyan-specialist-ai3d-eyes{
+          position:absolute;
+          left:50%;
+          top:7px;
+          width:15px;
+          height:5px;
+          margin-left:-7.5px;
+          display:flex;
+          justify-content:space-between;
+          align-items:center;
+        }
+
+        .tibyan-specialist-ai3d-eye{
+          width:5px;
+          height:2.5px;
+          display:block;
+          border-top:2px solid #37f0ed;
+          border-radius:50%;
+          filter:drop-shadow(0 0 2px rgba(39,235,238,.9));
+          transform-origin:center;
+          animation:tibyanSpecialistAi3dBlink 4.8s ease-in-out infinite;
+        }
+
+        .tibyan-specialist-ai3d-eye.right{animation-delay:.06s}
+
+        .tibyan-specialist-ai3d-mouth{
+          position:absolute;
+          left:50%;
+          top:14px;
+          width:12px;
+          height:6px;
+          margin-left:-6px;
+          display:grid;
+          place-items:center;
+        }
+
+        .tibyan-specialist-ai3d-mouth i{
+          width:9px;
+          height:4px;
+          display:block;
+          border-bottom:2px solid #20e2e4;
+          border-radius:0 0 10px 10px;
+          filter:drop-shadow(0 0 2px rgba(32,226,228,.88));
+          transform-origin:center;
+          animation:tibyanSpecialistAi3dTalk 5s ease-in-out infinite;
+        }
+
+        .tibyan-specialist-ai3d-ear{
+          position:absolute;
+          top:50%;
+          width:7px;
+          height:16px;
+          margin-top:-8px;
+          display:block;
+          border:1px solid #075ca8;
+          border-radius:5px;
+          background:linear-gradient(180deg,#20e6e6,#00b8d1 55%,#0876d9);
+          box-shadow:
+            inset 1px 0 2px rgba(255,255,255,.4),
+            0 2px 5px rgba(5,76,142,.18);
+          transform-style:preserve-3d;
+        }
+
+        .tibyan-specialist-ai3d-ear.left{left:-3px;transform:translateZ(2px)}
+        .tibyan-specialist-ai3d-ear.right{right:-3px;transform:translateZ(2px)}
+
+        .tibyan-specialist-ai3d-ear span{
+          position:absolute;
+          inset:3px 2px;
+          border-radius:4px;
+          border-left:1px solid rgba(151,255,252,.7);
+        }
+
+        .tibyan-specialist-ai3d-band{
+          position:absolute;
+          left:50%;
+          top:-4px;
+          width:29px;
+          height:19px;
+          margin-left:-14.5px;
+          border:2px solid #0a4e98;
+          border-bottom:0;
+          border-radius:18px 18px 0 0;
+          transform:translateZ(1px);
+          box-shadow:inset 0 1px 0 rgba(93,216,244,.35);
+        }
+
+        .tibyan-specialist-ai3d-mic-arm{
+          position:absolute;
+          right:-8px;
+          bottom:0;
+          width:13px;
+          height:10px;
+          border-right:2px solid #0a4e98;
+          border-bottom:2px solid #0a4e98;
+          border-radius:0 0 9px 0;
+          transform:translateZ(5px);
+          transform-origin:right top;
+          animation:tibyanSpecialistAi3dMic 5s ease-in-out infinite;
+        }
+
+        .tibyan-specialist-ai3d-mic-tip{
+          position:absolute;
+          right:2px;
+          bottom:-2px;
+          width:5px;
+          height:4px;
+          border:1px solid #e5f4fb;
+          border-radius:50%;
+          background:linear-gradient(145deg,#0b76c9,#07549d);
+          box-shadow:0 1px 2px rgba(4,58,112,.2);
+          transform:translateZ(6px);
+        }
+
+        .tibyan-specialist-ai3d-back-ring{
+          position:absolute;
+          left:50%;
+          top:50%;
+          width:15px;
+          height:15px;
+          margin-left:-7.5px;
+          margin-top:-7.5px;
+          border:1px solid rgba(139,166,188,.78);
+          border-radius:50%;
+          box-shadow:inset 0 0 7px rgba(62,103,138,.08);
+        }
+
+        .tibyan-specialist-ai3d-back-dot{
+          position:absolute;
+          left:50%;
+          top:50%;
+          width:5px;
+          height:5px;
+          margin-left:-2.5px;
+          margin-top:-2.5px;
+          border-radius:50%;
+          background:#d4e3ee;
+          box-shadow:inset 0 1px 1px rgba(255,255,255,.8);
+        }
+
+        .tibyan-specialist-ai3d-side-detail{
+          position:absolute;
+          inset:5px 3px;
+          border-radius:5px;
+          background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(178,207,226,.24));
+          border-left:1px solid rgba(125,157,181,.30);
+        }
+
+        @keyframes tibyanSpecialistAi3dTurn{
+          0%,66%{transform:translateY(0) rotateX(0deg) rotateY(0deg)}
+          69%{transform:translateY(-1px) rotateX(-2deg) rotateY(20deg)}
+          75%{transform:translateY(-1px) rotateX(-1deg) rotateY(90deg)}
+          81%{transform:translateY(-1px) rotateX(1deg) rotateY(180deg)}
+          87%{transform:translateY(-1px) rotateX(-1deg) rotateY(270deg)}
+          94%{transform:translateY(-.5px) rotateX(0deg) rotateY(340deg)}
+          100%{transform:translateY(0) rotateX(0deg) rotateY(360deg)}
+        }
+
+        @keyframes tibyanSpecialistAi3dBlink{
+          0%,39%,43%,70%,74%,100%{transform:scaleY(1)}
+          41%,72%{transform:scaleY(.05)}
+        }
+
+        @keyframes tibyanSpecialistAi3dTalk{
+          0%,12%,30%,100%{transform:scaleX(1) scaleY(1)}
+          16%{transform:scaleX(.75) scaleY(.4)}
+          20%{transform:scaleX(1.05) scaleY(1.3)}
+          24%{transform:scaleX(.82) scaleY(.55)}
+          28%{transform:scaleX(1) scaleY(1)}
+        }
+
+        @keyframes tibyanSpecialistAi3dMic{
+          0%,100%{transform:translateZ(5px) rotate(0deg)}
+          50%{transform:translateZ(5px) rotate(-2deg)}
+        }
+
+        
+.tibyan-specialist-chat-overlay,.tibyan-specialist-chat-overlay *{box-sizing:border-box}
+        .tibyan-specialist-chat-overlay{position:fixed!important;inset:0!important;z-index:2147483000!important;display:grid!important;place-items:center!important;padding:clamp(10px,2vw,24px)!important;background:rgba(5,35,62,.54)!important;backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);direction:rtl;font-family:var(--font-tibyan,"IBM Plex Sans Arabic"),Tahoma,Arial,sans-serif}
+        .tibyan-specialist-chat-window{position:relative;width:min(760px,100%)!important;height:min(820px,calc(100dvh - 32px))!important;min-height:420px;display:grid!important;grid-template-rows:auto minmax(0,1fr) auto!important;overflow:hidden!important;border:1px solid rgba(255,255,255,.8);border-radius:28px!important;background:#f0f4f8!important;box-shadow:0 35px 110px rgba(3,43,77,.32)!important;isolation:isolate}
+
+        .tibyan-specialist-chat-header{position:relative;z-index:5;min-height:72px;margin:10px 10px 0;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 12px;border:1px solid rgba(15,23,42,.07);border-radius:22px;background:rgba(255,255,255,.97);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 12px 30px rgba(15,23,42,.10)}
+        .tibyan-specialist-chat-identity{display:flex;align-items:center;gap:11px;min-width:0}
+        .tibyan-specialist-chat-avatar{position:relative;width:50px;height:50px;flex:0 0 50px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.75);border-radius:17px;color:#fff;background:linear-gradient(145deg,#075dc4,#099cca 52%,#16b69e);box-shadow:0 10px 26px rgba(8,118,217,.22),inset 0 1px 0 rgba(255,255,255,.36)}
+        .tibyan-specialist-chat-avatar .tibyan-specialist-ai3d-icon{width:42px;height:42px;overflow:visible}
+        .tibyan-specialist-chat-identity strong,.tibyan-specialist-chat-identity small{display:block}
+        .tibyan-specialist-chat-identity strong{color:#075695;font-size:15px;font-weight:900;line-height:1.4}
+        .tibyan-specialist-chat-identity small{margin-top:2px;color:#6b8da1;font-size:10px;font-weight:700}
+        .tibyan-specialist-chat-identity small i{display:inline-block;width:7px;height:7px;margin-inline-end:4px;border-radius:50%;background:#35c86f;box-shadow:0 0 0 3px rgba(53,200,111,.13)}
+        .tibyan-specialist-chat-close{width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;padding:0;border:1px solid rgba(216,54,69,.12);border-radius:14px;background:#fff;color:#d93645;cursor:pointer}
+        .tibyan-specialist-chat-close svg{width:21px;height:21px}
+
+        .tibyan-specialist-chat-body{position:relative;z-index:1;min-height:0!important;overflow:hidden!important;background:linear-gradient(180deg,#f8f9fc 0%,#eef2f6 100%);isolation:isolate}
+        .tibyan-specialist-chat-scroll{position:absolute;inset:0;z-index:2;overflow-y:auto;overscroll-behavior:contain;padding:18px clamp(14px,3vw,24px) 24px;scrollbar-width:thin;scrollbar-color:rgba(8,118,217,.23) transparent}
+
+        .tibyan-specialist-chat-center-logo{position:absolute;top:50%;left:50%;z-index:0;width:clamp(250px,48vw,340px);height:clamp(250px,48vw,340px);margin:0;transform:translate(-50%,-50%);display:grid;place-items:center;pointer-events:none;user-select:none;opacity:.94;filter:drop-shadow(0 18px 28px rgba(3,82,143,.12))}
+        .tibyan-specialist-chat-center-logo-svg{position:relative;z-index:2;width:54%;height:54%;overflow:visible;animation:tibyanSpecialistChatLogoBreath 7.5s ease-in-out infinite}
+        .tibyan-specialist-chat-center-orbit{position:absolute;inset:0;z-index:3;border:2px dashed rgba(8,118,217,.22);border-radius:50%;animation:tibyanSpecialistChatOrbitSpin 52s linear infinite}
+        .tibyan-specialist-chat-center-orbit::before{content:"";position:absolute;inset:18%;border:1px solid rgba(18,183,189,.20);border-radius:50%;box-shadow:0 0 0 10px rgba(255,255,255,.12),inset 0 0 28px rgba(18,183,189,.05)}
+        .tibyan-specialist-chat-center-orbit::after{content:"";position:absolute;inset:34%;border:1px solid rgba(53,200,111,.16);border-radius:50%;box-shadow:0 0 30px rgba(8,118,217,.06)}
+        .tibyan-specialist-chat-center-orbit-slot{position:absolute;inset:0;overflow:visible}
+        .tibyan-specialist-chat-center-orbit-runner{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) translateX(clamp(94px,18vw,122px))}
+        .tibyan-specialist-chat-center-orbit-icon{width:44px;height:44px;display:grid;place-items:center;border:2px solid rgba(255,255,255,.96);border-radius:50%;background:linear-gradient(145deg,#0caab8,#0876d9);color:#fff;box-shadow:0 11px 25px rgba(3,77,132,.20),0 0 0 5px rgba(255,255,255,.4);animation:tibyanSpecialistChatOrbitCounter 52s linear infinite}
+        .tibyan-specialist-chat-center-orbit-slot:nth-child(4) .tibyan-specialist-chat-center-orbit-icon,.tibyan-specialist-chat-center-orbit-slot:nth-child(5) .tibyan-specialist-chat-center-orbit-icon,.tibyan-specialist-chat-center-orbit-slot:nth-child(6) .tibyan-specialist-chat-center-orbit-icon{background:linear-gradient(145deg,#35c86f,#0caab8)}
+        .tibyan-specialist-chat-center-orbit-icon svg{width:21px;height:21px}
+        .tibyan-specialist-chat-row{position:relative;z-index:2;display:flex;margin:0 0 10px}
+
+        .tibyan-specialist-chat-row.user{justify-content:flex-end}
+        .tibyan-specialist-chat-row.assistant{justify-content:flex-start}
+        .tibyan-specialist-chat-bubble{max-width:min(82%,580px);padding:11px 13px;border-radius:18px;background:#fff;color:#315f7a;border:0;box-shadow:0 9px 24px rgba(3,77,132,.07);font-size:12.5px;line-height:1.9;overflow-wrap:anywhere;word-break:normal;white-space:pre-wrap}
+        .tibyan-specialist-chat-row.assistant .tibyan-specialist-chat-bubble{border-bottom-right-radius:5px}.tibyan-specialist-chat-row.user .tibyan-specialist-chat-bubble{border-bottom-left-radius:5px;background:linear-gradient(145deg,#0876d9,#0caab8);color:#fff;box-shadow:none}
+        .tibyan-specialist-chat-bubble p{margin:0}.tibyan-specialist-chat-bubble p+p{margin-top:5px}
+        .tibyan-specialist-chat-loading{width:66px;min-height:42px;display:flex;align-items:center;justify-content:center;gap:5px}
+        .tibyan-specialist-chat-loading i{width:7px;height:7px;border-radius:50%;background:#0a8fc4;animation:tibyanSpecialistChatDot 1s ease-in-out infinite}.tibyan-specialist-chat-loading i:nth-child(2){animation-delay:.16s}.tibyan-specialist-chat-loading i:nth-child(3){animation-delay:.32s}
+        .tibyan-specialist-chat-caret{display:inline-block;width:2px;height:1em;margin-inline-start:3px;background:currentColor;vertical-align:-2px;animation:tibyanSpecialistChatBlink .8s steps(1) infinite}
+
+        .tibyan-specialist-chat-bottom{position:relative;z-index:5;padding:10px 12px max(10px,env(safe-area-inset-bottom));border-top:1px solid rgba(7,92,145,.09);background:rgba(255,255,255,.98);box-shadow:0 -12px 35px rgba(3,77,132,.055)}
+        .tibyan-specialist-chat-error{margin:0 0 8px;padding:9px 11px;border-radius:11px;background:#fff1f2;color:#b83343;font-size:10px;font-weight:800;line-height:1.6}
+        .tibyan-specialist-chat-quick{display:flex;gap:7px;overflow-x:auto;padding:0 1px 8px;scrollbar-width:none}.tibyan-specialist-chat-quick::-webkit-scrollbar{display:none}
+        .tibyan-specialist-chat-quick button{flex:0 0 auto;min-height:32px;padding:5px 11px;border:1px solid rgba(8,118,217,.11);border-radius:999px;background:#f2f9ff;color:#0870bf;font-size:10px;font-weight:800;white-space:nowrap;cursor:pointer}.tibyan-specialist-chat-quick button:disabled{opacity:.55;cursor:not-allowed}
+        .tibyan-specialist-chat-composer{display:flex;align-items:flex-end;gap:8px;width:100%;padding:6px;border:1px solid rgba(7,92,145,.12);border-radius:19px;background:#f7fbfe;box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+        .tibyan-specialist-chat-composer textarea{display:block!important;flex:1!important;min-width:0!important;width:auto!important;height:auto!important;min-height:42px!important;max-height:120px!important;resize:none!important;overflow-y:auto!important;padding:10px 11px!important;border:0!important;outline:0!important;background:transparent!important;color:#234f6c!important;font:inherit!important;font-size:13px!important;line-height:1.7!important;direction:rtl!important;text-align:right!important}
+        .tibyan-specialist-chat-composer textarea::placeholder{color:#8ba5b5}
+        .tibyan-specialist-chat-composer button{width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;padding:0;border:0;border-radius:14px;background:linear-gradient(145deg,#0876d9,#0cb0b7);color:#fff;box-shadow:0 8px 18px rgba(8,118,217,.18);cursor:pointer}.tibyan-specialist-chat-composer button:disabled{opacity:.42;box-shadow:none;cursor:not-allowed}.tibyan-specialist-chat-composer button svg{width:21px;height:21px}
+        .tibyan-specialist-chat-note{display:block;margin-top:5px;color:#96aab6;text-align:center;font-size:8px;font-weight:700}
+
+        @keyframes tibyanSpecialistChatOrbitSpin{to{transform:rotate(360deg)}}
+        @keyframes tibyanSpecialistChatOrbitCounter{to{transform:rotate(-360deg)}}
+        @keyframes tibyanSpecialistChatLogoBreath{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+        @keyframes tibyanSpecialistChatDot{0%,100%{transform:translateY(0);opacity:.4}50%{transform:translateY(-4px);opacity:1}}
+        @keyframes tibyanSpecialistChatBlink{50%{opacity:0}}
+
+        @media (max-width:640px){
+          .tibyan-specialist-chat-overlay{padding:0!important;place-items:stretch!important;background:#f4f9fd!important;backdrop-filter:none;-webkit-backdrop-filter:none}
+          .tibyan-specialist-chat-window{width:100%!important;height:100dvh!important;min-height:0!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+          .tibyan-specialist-chat-header{min-height:64px;margin:8px 8px 0;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));border-radius:18px}
+          .tibyan-specialist-chat-avatar{width:42px;height:42px;flex-basis:42px;border-radius:14px}.tibyan-specialist-chat-avatar svg{width:36px;height:36px;overflow:visible}
+          .tibyan-specialist-chat-identity strong{font-size:13px}.tibyan-specialist-chat-identity small{font-size:9px}
+          .tibyan-specialist-chat-close{width:40px;height:40px;flex-basis:40px;border-radius:13px}
+          .tibyan-specialist-chat-scroll{padding:14px 10px 18px}
+          .tibyan-specialist-chat-center-logo{width:260px;height:260px;top:50%;left:50%;margin:0;transform:translate(-50%,-50%)}
+          .tibyan-specialist-chat-center-orbit-runner{transform:translate(-50%,-50%) translateX(98px)}
+          .tibyan-specialist-chat-center-orbit-icon{width:40px;height:40px}
+          .tibyan-specialist-chat-center-orbit-icon svg{width:19px;height:19px}
+          .tibyan-specialist-chat-bubble{max-width:84%;padding:10px 12px;font-size:12.5px;line-height:1.85}
+          .tibyan-specialist-chat-bottom{padding:8px 8px max(9px,env(safe-area-inset-bottom))}
+          .tibyan-specialist-chat-quick{padding-bottom:6px}.tibyan-specialist-chat-quick button{min-height:30px;font-size:9.5px;padding:4px 9px}
+          .tibyan-specialist-chat-composer{border-radius:17px;padding:5px}.tibyan-specialist-chat-composer textarea{min-height:40px!important;max-height:96px!important;padding:9px!important;font-size:13px!important}.tibyan-specialist-chat-composer button{width:42px;height:42px;flex-basis:42px;border-radius:13px}
+        }
+
+        @media (max-width:380px){
+          .tibyan-specialist-chat-center-logo{width:228px;height:228px;top:50%;left:50%;margin:0;transform:translate(-50%,-50%)}
+          .tibyan-specialist-chat-center-orbit-runner{transform:translate(-50%,-50%) translateX(86px)}
+          .tibyan-specialist-chat-center-orbit-icon{width:36px;height:36px}.tibyan-specialist-chat-center-orbit-icon svg{width:18px;height:18px}
+          .tibyan-specialist-chat-identity strong{font-size:12px}.tibyan-specialist-chat-bubble{max-width:88%;font-size:12px}.tibyan-specialist-chat-quick button{font-size:9px}
+        }
+
+        @media (prefers-reduced-motion:reduce){.tibyan-specialist-chat-center-orbit,.tibyan-specialist-chat-center-orbit-icon,.tibyan-specialist-chat-center-logo-svg,.tibyan-specialist-ai20-bot,.tibyan-specialist-ai20-headband,.tibyan-specialist-ai20-eye,.tibyan-specialist-ai20-smile,.tibyan-specialist-ai20-talk-mouth,.tibyan-specialist-ai20-mic-arm,.tibyan-specialist-ai20-mic,.tibyan-specialist-ai20-head-3d,.tibyan-specialist-ai20-front,.tibyan-specialist-ai20-left,.tibyan-specialist-ai20-back,.tibyan-specialist-ai20-right{animation:none!important}}
+
+
+        @media (prefers-reduced-motion:reduce){
+        }
+
+        @media (prefers-reduced-motion:reduce){.tibyan-specialist-ai3d-head,.tibyan-specialist-ai3d-eye,.tibyan-specialist-ai3d-mouth i,.tibyan-specialist-ai3d-mic-arm{animation:none!important}}
+
+        @media (max-height:620px) and (min-width:641px){
+          .tibyan-specialist-chat-window{height:calc(100dvh - 18px)!important}.tibyan-specialist-chat-header{min-height:64px;padding:8px 13px}.tibyan-specialist-chat-scroll{padding-top:12px;padding-bottom:14px}.tibyan-specialist-chat-quick{padding-bottom:5px}
+        }
+        .tibyan-specialist-chat-hidden-file{display:none!important}
+        .tibyan-specialist-chat-composer{flex-wrap:wrap}
+        .tibyan-specialist-chat-composer .tibyan-specialist-chat-attach{width:38px;height:38px;flex:0 0 38px;border-radius:50%;background:transparent;color:#66869a;box-shadow:none;font-size:20px}
+        .tibyan-specialist-chat-composer .tibyan-specialist-chat-attach:hover{background:#eaf5fa;color:#0876d9}
+        .tibyan-specialist-chat-composer textarea{flex:1 1 180px!important}
+        .tibyan-specialist-chat-selected-files,.tibyan-specialist-chat-file-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 3px 8px}
+        .tibyan-specialist-chat-selected-files span,.tibyan-specialist-chat-file-chips span{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:5px 8px;border:1px solid #d8e8ef;border-radius:10px;background:#f4fafc;color:#34566a;font-size:10px;overflow-wrap:anywhere}
+        .tibyan-specialist-chat-selected-files button{border:0;border-radius:50%;background:#e5eef2;color:#456;width:20px;height:20px;font-size:16px}
+        
+
+/* Inline route layout: keep the existing shared header and mobile navigation. */
+.tibyan-specialist-page,.tibyan-specialist-page *{box-sizing:border-box}
+.tibyan-specialist-page{--specialist-header-space:76px;--specialist-dock-space:0px;--specialist-page-gap:28px;min-height:calc(100dvh - var(--specialist-header-space));padding:12px 16px calc(16px + var(--specialist-dock-space));display:flex;align-items:flex-start;justify-content:center;background:linear-gradient(145deg,#f5faff,#eef8f8);color:#173a53;font-family:var(--font-tibyan,"IBM Plex Sans Arabic"),Tahoma,Arial,sans-serif}
+.tibyan-specialist-page-container{width:100%;max-width:760px;min-width:0;margin:0 auto}
+.tibyan-specialist-page .tibyan-specialist-chat-window{width:100%!important;height:min(820px,calc(100dvh - var(--specialist-header-space) - var(--specialist-dock-space) - var(--specialist-page-gap)))!important;min-height:0!important;margin:0 auto;box-shadow:0 22px 65px rgba(3,43,77,.16)!important}
+.tibyan-specialist-page button,.tibyan-specialist-page textarea,.tibyan-specialist-chat-about summary{font-family:inherit}
+.tibyan-specialist-page button,.tibyan-specialist-chat-about summary{cursor:pointer}
+.tibyan-specialist-page button:focus-visible,.tibyan-specialist-page a:focus-visible,.tibyan-specialist-page summary:focus-visible{outline:3px solid rgba(13,146,178,.38);outline-offset:3px}
+.tibyan-specialist-page button:disabled{cursor:not-allowed}
+.tibyan-specialist-page .tibyan-specialist-chat-identity{flex:1;min-width:0}
+.tibyan-specialist-chat-identity>div{min-width:0}
+.tibyan-specialist-page .tibyan-specialist-chat-identity strong{overflow-wrap:anywhere}
+.tibyan-specialist-page .tibyan-specialist-chat-identity small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tibyan-specialist-chat-header-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.tibyan-specialist-chat-new{min-height:38px;padding:6px 10px;border:1px solid rgba(8,118,217,.12);border-radius:12px;background:#f2f9ff;color:#0870bf;font-size:10px!important;font-weight:800!important;white-space:nowrap}
+.tibyan-specialist-chat-new:disabled{opacity:.5}
+.tibyan-specialist-chat-about{position:static;flex:0 0 auto;font-size:12px}
+.tibyan-specialist-chat-about summary{list-style:none;display:grid;place-items:center;width:36px;height:38px;border:1px solid rgba(8,118,217,.12);border-radius:12px;background:#f2f9ff;color:#0870bf;font-size:18px;font-weight:800}
+.tibyan-specialist-chat-about summary::-webkit-details-marker{display:none}
+.tibyan-specialist-chat-about summary svg{width:18px;height:18px}
+.tibyan-specialist-chat-about>div{position:absolute;inset-inline-end:12px;top:calc(100% + 8px);width:min(340px,calc(100% - 24px));max-height:min(440px,max(120px,calc(100dvh - var(--specialist-header-space) - var(--specialist-dock-space) - 140px)));overflow:auto;padding:18px;border:1px solid #dce9ef;border-radius:17px;background:#fff;color:#315f7a;box-shadow:0 14px 40px rgba(3,43,77,.18);z-index:10;text-align:start;line-height:1.85}
+.tibyan-specialist-chat-about h1,.tibyan-specialist-chat-about h2{font-size:17px;margin:6px 0 10px;line-height:1.6;color:#075695}
+.tibyan-specialist-chat-about p{margin:8px 0;font-size:12px}
+.tibyan-specialist-chat-about small{font-size:10px;color:#087f9b}
+.tibyan-specialist-chat-about strong{font-size:12px}
+.tibyan-specialist-chat-about span{display:block;font-size:12px}
+.tibyan-specialist-chat-close{text-decoration:none}
+.tibyan-specialist-page .tibyan-specialist-chat-error{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px}
+.tibyan-specialist-chat-error button{flex:0 0 auto;padding:5px 8px;border:1px solid rgba(184,51,67,.18);border-radius:8px;background:#fff;color:inherit;font-size:10px;font-weight:700}
+.tibyan-specialist-chat-attach-actions{display:flex;align-items:center;gap:1px;flex:0 0 auto}
+.tibyan-specialist-page .tibyan-specialist-chat-composer{flex-wrap:nowrap}
+.tibyan-specialist-page .tibyan-specialist-chat-composer textarea{flex:1 1 100px!important;scrollbar-width:thin}
+.tibyan-specialist-chat-composer .tibyan-specialist-chat-attach svg{width:20px;height:20px}
+.tibyan-specialist-chat-file-chip{max-width:100%;overflow-wrap:anywhere}
+.tibyan-specialist-page .tibyan-specialist-chat-selected-files{max-height:90px;overflow:auto}
+.tibyan-specialist-page .tibyan-specialist-chat-file-chips{margin:6px 0 0}
+.tibyan-specialist-chat-bubble>div{white-space:pre-wrap;overflow-wrap:anywhere}
+.tibyan-specialist-chat-bubble strong{font-weight:800}
+.tibyan-specialist-page .tibyan-specialist-chat-note{font-size:8px;line-height:1.7;margin-bottom:0}
+@media(max-width:900px){.tibyan-specialist-page{--specialist-dock-space:128px}}
+@media(max-width:760px){.tibyan-specialist-page{--specialist-header-space:70px}}
+@media(max-width:640px){.tibyan-specialist-page{--specialist-page-gap:12px;padding:4px 6px calc(8px + var(--specialist-dock-space))}.tibyan-specialist-page .tibyan-specialist-chat-window{border:1px solid rgba(7,92,145,.09)!important;border-radius:20px!important}.tibyan-specialist-page .tibyan-specialist-chat-header{gap:6px;margin:6px 6px 0;padding:8px;min-height:64px}.tibyan-specialist-chat-header-actions{gap:4px}.tibyan-specialist-page .tibyan-specialist-chat-identity{gap:7px}.tibyan-specialist-page .tibyan-specialist-chat-identity strong{font-size:12px}.tibyan-specialist-chat-new{font-size:0!important;width:32px;min-height:34px;padding:0}.tibyan-specialist-chat-new:before{content:"+";font-size:22px;line-height:1}.tibyan-specialist-chat-about summary{width:32px;height:34px}.tibyan-specialist-page .tibyan-specialist-chat-close{width:34px;height:34px;flex-basis:34px;border-radius:11px}.tibyan-specialist-chat-about>div{inset-inline-end:6px;width:calc(100% - 12px);padding:14px}.tibyan-specialist-page .tibyan-specialist-chat-composer{gap:4px}.tibyan-specialist-page .tibyan-specialist-chat-composer .tibyan-specialist-chat-attach{width:31px;height:36px;flex-basis:31px}.tibyan-specialist-chat-about h1,.tibyan-specialist-chat-about h2{font-size:15px}}
+@media(max-width:380px){.tibyan-specialist-page .tibyan-specialist-chat-avatar{width:36px;height:40px;flex-basis:36px}.tibyan-specialist-chat-header-actions{gap:3px}.tibyan-specialist-page .tibyan-specialist-chat-identity strong{font-size:11px}.tibyan-specialist-page .tibyan-specialist-chat-identity small{font-size:8px}.tibyan-specialist-page .tibyan-specialist-chat-header{padding-inline:6px}.tibyan-specialist-chat-about>div{inset-inline-end:6px}}
+@media(max-height:570px){.tibyan-specialist-page .tibyan-specialist-chat-window{min-height:300px!important}.tibyan-specialist-page .tibyan-specialist-chat-center-logo{width:200px;height:200px}.tibyan-specialist-page .tibyan-specialist-chat-center-orbit-runner{transform:translate(-50%,-50%) translateX(76px)}.tibyan-specialist-page .tibyan-specialist-chat-center-orbit-icon{width:30px;height:30px}}
+html.tibyan-reduced-motion .tibyan-specialist-page *,html.tibyan-reduced-motion .tibyan-specialist-page *::before,html.tibyan-reduced-motion .tibyan-specialist-page *::after{animation:none!important;scroll-behavior:auto!important;transition:none!important}

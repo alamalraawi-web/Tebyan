@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
-import { ArrowRight, Building2, CalendarDays, CheckCircle2, Clock3, FlaskConical, MapPin, Phone, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowRight, Building2, CalendarDays, CheckCircle2, Clock3, FlaskConical, MapPin, MessageCircle, Phone, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import TibyanHeader from '../components/TibyanHeader.js';
 import { getCurrentUser } from '../auth/authStore.js';
 import { rpc, loadDirectory, rows, money, dateISO, kindName, errorText, changeBooking } from './facilityApi.js';
 import { FacilityPanel, FacilityEmpty, FacilityNotice, BookingCards } from './FacilityWorkspace.js';
+import FacilityBookingChat, { FacilityChatInbox, FacilityChatPlaceholder, FacilityChatGate } from './FacilityBookingChat.js';
 import './facility.css';
 
 export default function FacilityDirectory(){
@@ -23,8 +24,53 @@ export default function FacilityDirectory(){
 }
 
 export function FacilityPatientBookings(){
- const [bookings,setBookings]=useState([]);const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [message,setMessage]=useState('');const [revision,setRevision]=useState(0);const [filter,setFilter]=useState('all');
- useEffect(()=>{let active=true;setLoading(true);setError('');rows('tibyan_facility_bookings',{patient_user_id:getCurrentUser()?.id}).then(data=>{if(active)setBookings(data);}).catch(e=>{if(active)setError(errorText(e));}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[revision]);
- async function status(id,value){if(busy||!window.confirm('هل تريد إلغاء طلب الحجز؟'))return;setBusy(true);setError('');setMessage('');try{const b=await changeBooking(id,value);setBookings(old=>old.map(x=>x.id===id?b:x));setMessage('تم إلغاء الحجز.');}catch(e){setError(errorText(e));}finally{setBusy(false);}}
- return <><TibyanHeader/><div className="tfac-page tfac-patient" dir="rtl"><main className="tfac-patient-inner"><div className="tfac-top-links"><Link to="/main/follow-up" className="tfac-link"><ArrowRight size={18}/> كل طلباتي</Link><Link to="/main/consultations" className="tfac-btn secondary">حجز جديد</Link></div><section className="tfac-hero"><div><span><CalendarDays size={17}/> متابعة الطلبات</span><h1>حجوزاتي لدى المنشآت</h1><p>تابع تأكيد طلباتك لدى العيادات والمختبرات، وألغِ الطلب عند الحاجة.</p></div><div className="tfac-hero-mark"><CalendarDays size={72}/></div></section><FacilityNotice error={error} message={message}/><FacilityPanel title="سجل الحجوزات" subtitle="اضغط تحديث للاطلاع على آخر حالة لطلباتك." action={<button className="tfac-btn secondary" disabled={loading||busy} onClick={()=>setRevision(x=>x+1)}><RefreshCw size={17}/> تحديث</button>}><div className="tfac-tabs">{[['all','الكل'],['pending','قيد الانتظار'],['confirmed','المؤكدة'],['completed','المكتملة'],['cancelled','الملغاة والمرفوضة']].map(([id,label])=><button key={id} className={filter===id?'active':''} onClick={()=>setFilter(id)}>{label}</button>)}</div>{loading?<p role="status">جارٍ تحميل الحجوزات…</p>:<BookingCards bookings={bookings.filter(b=>filter==='all'||b.status===filter||(filter==='cancelled'&&b.status==='declined'))} busy={busy} onStatus={status}/>}</FacilityPanel></main></div></>;
+ const [bookings,setBookings]=useState([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
+ const [error,setError]=useState(''),[message,setMessage]=useState(''),[revision,setRevision]=useState(0),[filter,setFilter]=useState('all');
+ const [accountId,setAccountId]=useState(()=>getCurrentUser()?.id||null);
+ const [params,setParams]=useSearchParams();const chatId=params.get('chat')||'';const showChats=Boolean(chatId)||params.get('view')==='messages';
+ const recordsActor=useRef(null),action=useRef(null),alive=useRef(true);
+ useEffect(()=>{
+  alive.current=true;
+  const sync=()=>setAccountId(getCurrentUser()?.id||null);
+  const storage=event=>{if(event.key==='tebyan-session')sync();};
+  window.addEventListener('tibyan:auth-changed',sync);window.addEventListener('storage',storage);
+  return()=>{alive.current=false;action.current=null;window.removeEventListener('tibyan:auth-changed',sync);window.removeEventListener('storage',storage);};
+ },[]);
+ useEffect(()=>{setBookings([]);recordsActor.current=null;setBusy(false);setMessage('');action.current=null;},[accountId]);
+ useEffect(()=>{
+  let active=true;const actorId=accountId;setLoading(true);setError('');
+  if(!actorId){setLoading(false);return()=>{active=false;};}
+  rows('tibyan_facility_bookings',{patient_user_id:actorId}).then(data=>{
+   if(active&&getCurrentUser()?.id===actorId){recordsActor.current=actorId;setBookings(data);}
+  }).catch(failure=>{if(active&&getCurrentUser()?.id===actorId)setError(errorText(failure));})
+   .finally(()=>{if(active&&getCurrentUser()?.id===actorId)setLoading(false);});
+  return()=>{active=false;};
+ },[revision,accountId]);
+ const current=()=>alive.current&&accountId&&getCurrentUser()?.id===accountId;
+ async function status(id,value){
+  if(action.current||!current()||!window.confirm('هل تريد إلغاء طلب الحجز؟'))return;
+  const token={};action.current=token;setBusy(true);setError('');setMessage('');
+  try{const booking=await changeBooking(id,value);if(current()&&action.current===token){setBookings(old=>old.map(item=>item.id===id?booking:item));setMessage('تم إلغاء الحجز.');}}
+  catch(failure){if(current()&&action.current===token)setError(errorText(failure));}
+  finally{if(action.current===token){action.current=null;if(current())setBusy(false);}}
+ }
+ const chooseView=value=>setParams(previous=>{const next=new URLSearchParams(previous);next.delete('chat');if(value==='messages')next.set('view','messages');else next.delete('view');return next;});
+ const openChat=booking=>setParams(previous=>{const next=new URLSearchParams(previous);next.set('view','messages');next.set('chat',String(booking.id));return next;});
+ const closeChat=()=>setParams(previous=>{const next=new URLSearchParams(previous);next.delete('chat');next.set('view','messages');return next;});
+ const ownsSnapshot=Boolean(accountId)&&recordsActor.current===accountId&&getCurrentUser()?.id===accountId;
+ const safeBookings=ownsSnapshot?bookings:[];
+ const selected=safeBookings.find(booking=>String(booking.id)===chatId);
+ return <><TibyanHeader/><div className={`tfac-page tfac-patient${chatId?' tfac-patient-chat-active':''}`} dir="rtl"><main className="tfac-patient-inner">
+  {!chatId&&<div className="tfac-top-links"><Link to="/main/follow-up" className="tfac-link"><ArrowRight size={18}/> كل طلباتي</Link><Link to="/main/consultations" className="tfac-btn secondary">حجز جديد</Link></div>}
+  {!chatId&&<section className="tfac-hero"><div><span><CalendarDays size={17}/> متابعة الطلبات</span><h1>حجوزاتي لدى المنشآت</h1><p>تابع تأكيد طلباتك لدى العيادات والمختبرات، وتواصل مع المنشأة بشأن حجزك.</p></div><div className="tfac-hero-mark"><CalendarDays size={72}/></div></section>}
+  <FacilityNotice error={error} message={message}/>
+  {!chatId&&<div className="tfac-tabs"><button type="button" className={!showChats?'active':''} onClick={()=>chooseView('bookings')}><CalendarDays size={17}/> الحجوزات</button><button type="button" className={showChats?'active':''} onClick={()=>chooseView('messages')}><MessageCircle size={17}/> المحادثات</button><button type="button" className="tfac-btn secondary" disabled={loading||busy} onClick={()=>setRevision(value=>value+1)}><RefreshCw size={17}/> تحديث</button></div>}
+  {showChats?(!ownsSnapshot?<FacilityChatGate loading={loading} message={error} onBack={closeChat} onRetry={()=>setRevision(value=>value+1)}/>:<div className={`tfac-chat-workspace${chatId?' has-selection':''}`}>
+   <FacilityChatInbox bookings={safeBookings} selectedId={chatId} onSelect={openChat}/>
+   {selected?<FacilityBookingChat booking={selected} onBack={closeChat} details={<BookingCards bookings={[selected]} busy={busy} onStatus={status} sensitive={false}/>}/>:<FacilityChatPlaceholder unavailable={Boolean(chatId)} onBack={closeChat} onRetry={()=>setRevision(value=>value+1)} loading={loading}/>}</div>):
+   <FacilityPanel title="سجل الحجوزات" subtitle="افتح محادثة الحجز للتواصل مع المنشأة أو اضغط تحديث للاطلاع على حالته.">
+    <div className="tfac-tabs">{[['all','الكل'],['pending','قيد الانتظار'],['confirmed','المؤكدة'],['completed','المكتملة'],['cancelled','الملغاة والمرفوضة']].map(([id,label])=><button key={id} className={filter===id?'active':''} onClick={()=>setFilter(id)}>{label}</button>)}</div>
+    {loading?<p role="status">جارٍ تحميل الحجوزات…</p>:<BookingCards bookings={safeBookings.filter(booking=>filter==='all'||booking.status===filter||(filter==='cancelled'&&booking.status==='declined'))} busy={busy} onStatus={status} onChat={openChat}/>}
+   </FacilityPanel>}
+ </main></div></>;
 }

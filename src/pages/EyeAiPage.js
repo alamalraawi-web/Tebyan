@@ -96,6 +96,7 @@ function SpecialistConversation({ config, initialDraft }) {
   const [pendingQuestion, setPendingQuestion] = useState("");
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [fileError, setFileError] = useState("");
+  const [readingFiles, setReadingFiles] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraStream, setCameraStream] = useState(null);
   const [cameraError, setCameraError] = useState("");
@@ -103,6 +104,10 @@ function SpecialistConversation({ config, initialDraft }) {
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
   const cameraStreamRef = useRef(null);
+  const cameraRequestRef = useRef(0);
+  const fileReadRef = useRef(0);
+  const mountedRef = useRef(true);
+  const cameraDialogRef = useRef(null);
   const pendingAttachmentsRef = useRef([]);
   const sendingRef = useRef(false);
   const turnRef = useRef(null);
@@ -117,6 +122,7 @@ function SpecialistConversation({ config, initialDraft }) {
     if (changedUser || (previous && previous !== record?.id && !isAiTurnCurrent(turnRef.current))) {
       turnRef.current = null; sendingRef.current = false;
       pendingAttachmentsRef.current = [];
+      fileReadRef.current += 1; setReadingFiles(false); closeCamera();
       setBusy(false); setInput(""); setSelectedFiles([]); setPendingQuestion(""); setError(""); setFileError("");
     }
   }, [record?.id, currentUserId]);
@@ -138,6 +144,46 @@ function SpecialistConversation({ config, initialDraft }) {
     };
   }, [cameraOpen, cameraStream]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    const stopWhenHidden = () => { if (document.hidden) closeCamera(); };
+    const stopOnPageHide = () => closeCamera();
+    document.addEventListener("visibilitychange", stopWhenHidden);
+    window.addEventListener("pagehide", stopOnPageHide);
+    return () => {
+      mountedRef.current = false;
+      cameraRequestRef.current += 1;
+      fileReadRef.current += 1;
+      cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+      document.removeEventListener("visibilitychange", stopWhenHidden);
+      window.removeEventListener("pagehide", stopOnPageHide);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cameraOpen) return undefined;
+    const previousFocus = document.activeElement;
+    cameraDialogRef.current?.querySelector("button")?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") { event.preventDefault(); closeCamera(); return; }
+      if (event.key !== "Tab") return;
+      const controls = Array.from(cameraDialogRef.current?.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex='-1'])") || []);
+      if (!controls.length) return;
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !cameraDialogRef.current?.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !cameraDialogRef.current?.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus?.();
+    };
+  }, [cameraOpen]);
+
   function cameraPermissionMessage(err) {
     if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
       return "المتصفح منع الوصول إلى الكاميرا. اضغط رمز القفل بجانب عنوان الموقع، ثم إعدادات الموقع، واجعل الكاميرا «سماح»، وبعدها حدّث الصفحة. إذا كان الموقع يعمل عبر HTTP وليس HTTPS فلن تعمل الكاميرا إلا على localhost.";
@@ -155,6 +201,12 @@ function SpecialistConversation({ config, initialDraft }) {
   }
 
   async function requestCamera(facing = cameraFacing) {
+    if (!mountedRef.current) return;
+    const requestId = ++cameraRequestRef.current;
+    const userId = getCurrentUser()?.id;
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    setCameraStream(null);
     setCameraError("");
     setCameraFacing(facing);
     setCameraOpen(true);
@@ -164,46 +216,38 @@ function SpecialistConversation({ config, initialDraft }) {
       return;
     }
 
-    // Call getUserMedia immediately in the click handler to trigger the browser permission prompt.
-    let permissionRequest;
     try {
-      permissionRequest = navigator.mediaDevices.getUserMedia({
+      // Start permission from the click, then reject any stream from a closed or obsolete request.
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
       });
-    } catch (err) {
-      setCameraError(cameraPermissionMessage(err));
-      return;
-    }
-
-    try {
-      const stream = await permissionRequest;
-      if (cameraStreamRef.current) cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+      if (!mountedRef.current || requestId !== cameraRequestRef.current || getCurrentUser()?.id !== userId || document.hidden) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       cameraStreamRef.current = stream;
       setCameraStream(stream);
     } catch (err) {
-      setCameraError(cameraPermissionMessage(err));
+      if (mountedRef.current && requestId === cameraRequestRef.current && getCurrentUser()?.id === userId) {
+        setCameraError(cameraPermissionMessage(err));
+      }
     }
   }
 
   async function switchCamera() {
-    const next = cameraFacing === "environment" ? "user" : "environment";
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
-      cameraStreamRef.current = null;
-      setCameraStream(null);
-    }
-    await requestCamera(next);
+    await requestCamera(cameraFacing === "environment" ? "user" : "environment");
   }
 
   function closeCamera() {
-    setCameraOpen(false);
-    setCameraError("");
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
-      cameraStreamRef.current = null;
+    cameraRequestRef.current += 1;
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    if (mountedRef.current) {
+      setCameraOpen(false);
+      setCameraError("");
+      setCameraStream(null);
     }
-    setCameraStream(null);
   }
 
   async function captureCameraPhoto() {
@@ -224,7 +268,7 @@ function SpecialistConversation({ config, initialDraft }) {
     const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
     const base64 = dataUrl.split(",")[1] || "";
     const captured = {
-      name: `nutrition-camera-${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`,
+      name: `${config.kind}-camera-${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`,
       mimeType: "image/jpeg",
       data: base64,
       size: Math.floor(base64.length * 0.75),
@@ -249,46 +293,51 @@ function SpecialistConversation({ config, initialDraft }) {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ""));
       reader.onerror = () => reject(new Error(`تعذرت قراءة الملف: ${file.name}`));
+      reader.onabort = () => reject(new Error(`أُلغيت قراءة الملف: ${file.name}`));
       reader.readAsDataURL(file);
     });
   }
 
   async function addFiles(fileList) {
     const incoming = Array.from(fileList || []);
-    if (!incoming.length) return;
+    if (!incoming.length || sendingRef.current || readingFiles) return;
+    const readId = ++fileReadRef.current;
+    const userId = getCurrentUser()?.id;
     setFileError("");
     const accepted = incoming.filter((file) =>
-      file.type.startsWith("image/") ||
-      file.type === "application/pdf" ||
-      file.type === "text/plain"
+      file.type.startsWith("image/") || file.type === "application/pdf" || file.type === "text/plain"
     );
-    const rejected = incoming.filter((file) => !accepted.includes(file));
-    if (rejected.length) {
-      setFileError("الأنواع المدعومة: الصور وملفات PDF وTXT فقط.");
-    }
+    if (accepted.length !== incoming.length) setFileError("الأنواع المدعومة: الصور وملفات PDF وTXT فقط.");
     const room = Math.max(0, 5 - selectedFiles.length);
     const limited = accepted.slice(0, room);
     if (accepted.length > room) setFileError("يمكن إرفاق 5 ملفات كحد أقصى في الرسالة الواحدة.");
-    const tooLarge = limited.filter((file) => file.size > 8 * 1024 * 1024);
-    if (tooLarge.length) setFileError("حجم الملف الواحد يجب ألا يتجاوز 8 ميجابايت.");
-    const ready = limited.filter((file) => file.size <= 8 * 1024 * 1024);
-    const converted = await Promise.all(ready.map(async (file) => {
-      const dataUrl = await readFileAsDataUrl(file);
-      const base64 = dataUrl.split(",")[1] || "";
-      return {
-        name: file.name,
-        mimeType: file.type || "application/octet-stream",
-        data: base64,
-        size: file.size,
-      };
-    }));
-    setSelectedFiles((current) => [...current, ...converted].slice(0, 5));
+    if (limited.some((file) => file.size > 8 * 1024 * 1024)) setFileError("حجم الملف الواحد يجب ألا يتجاوز 8 ميجابايت.");
+    const ready = limited.filter((file) => file.size > 0 && file.size <= 8 * 1024 * 1024);
+    if (limited.some((file) => file.size === 0)) setFileError("لا يمكن إرفاق ملف فارغ.");
+    if (!ready.length) return;
+    setReadingFiles(true);
+    try {
+      const converted = await Promise.all(ready.map(async (file) => {
+        const dataUrl = await readFileAsDataUrl(file);
+        const base64 = dataUrl.split(",")[1] || "";
+        if (!base64) throw new Error(`تعذرت قراءة الملف: ${file.name}`);
+        return { name: file.name, mimeType: file.type, data: base64, size: file.size };
+      }));
+      if (!mountedRef.current || readId !== fileReadRef.current || getCurrentUser()?.id !== userId) return;
+      setSelectedFiles((current) => [...current, ...converted].slice(0, 5));
+    } catch (failure) {
+      if (mountedRef.current && readId === fileReadRef.current && getCurrentUser()?.id === userId) {
+        setFileError(failure?.message || "تعذرت قراءة المرفقات. حاول اختيارها مرة أخرى.");
+      }
+    } finally {
+      if (mountedRef.current && readId === fileReadRef.current) setReadingFiles(false);
+    }
   }
 
   async function sendMessage(forcedText, isRetry = false) {
     const question = String(forcedText ?? input).trim().slice(0, 5000);
     const attachments = isRetry ? pendingAttachmentsRef.current : selectedFiles;
-    if ((!question && !attachments.length) || sendingRef.current) return;
+    if ((!question && !attachments.length) || sendingRef.current || readingFiles) return;
     sendingRef.current = true;
     setBusy(true);
     setError("");
@@ -353,17 +402,18 @@ function SpecialistConversation({ config, initialDraft }) {
       const reply = typeof data?.text === "string" ? data.text.trim() : "";
       if (!reply) throw new Error("لم تصل إجابة من الخدمة. حاول الإرسال مجدداً.");
       if (!appendAiReply(turn, reply)) return;
-      setPendingQuestion("");
+      if (mountedRef.current) setPendingQuestion("");
       pendingAttachmentsRef.current = [];
     } catch (failure) {
-      if (!turn || (turnRef.current === turn && isAiTurnCurrent(turn))) setError(failure?.message || "تعذر الحصول على رد. جرّب مجدداً.");
+      if (mountedRef.current && (!turn || (turnRef.current === turn && isAiTurnCurrent(turn)))) setError(failure?.message || "تعذر الحصول على رد. جرّب مجدداً.");
     } finally {
-      if (!turn || turnRef.current === turn) { turnRef.current = null; sendingRef.current = false; setBusy(false); }
+      if (!turn || turnRef.current === turn) { turnRef.current = null; sendingRef.current = false; if (mountedRef.current) setBusy(false); }
     }
   }
 
   function resetConversation() {
     if (sendingRef.current) return;
+    fileReadRef.current += 1; setReadingFiles(false); closeCamera();
     clearAiHistory(config.kind);
     setInput("");
     setSelectedFiles([]);
@@ -399,7 +449,7 @@ function SpecialistConversation({ config, initialDraft }) {
                 <span className="eye-specialist-ai-chat-icon"><SpecialistIcon kind={config.kind} size={22} /></span>
                 <div><strong>{config.name}</strong><small>محادثة خاصة بمجال {config.area}</small></div>
               </div>
-              <button type="button" className="eye-specialist-ai-new" onClick={resetConversation} disabled={busy}>+ محادثة جديدة</button>
+              <button type="button" className="eye-specialist-ai-new" onClick={resetConversation} disabled={busy || readingFiles}>+ محادثة جديدة</button>
             </header>
 
             <div className="eye-specialist-ai-messages" ref={messagePaneRef} role="log" aria-live="polite" aria-relevant="additions text">
@@ -410,7 +460,7 @@ function SpecialistConversation({ config, initialDraft }) {
                   <p>{config.welcome}</p>
                   <div className="eye-specialist-ai-suggestions">
                     {config.topics.map((topic) => (
-                      <button type="button" key={topic} onClick={() => void sendMessage(topic)} disabled={busy}>{topic}</button>
+                      <button type="button" key={topic} onClick={() => void sendMessage(topic)} disabled={busy || readingFiles}>{topic}</button>
                     ))}
                   </div>
                 </div>
@@ -423,7 +473,7 @@ function SpecialistConversation({ config, initialDraft }) {
               {error && (
                 <div className="eye-specialist-ai-error" role="alert">
                   <span>{error}</span>
-                  <button type="button" onClick={() => void sendMessage(pendingQuestion, true)} disabled={busy || !pendingQuestion}>إعادة المحاولة</button>
+                  <button type="button" onClick={() => void sendMessage(pendingQuestion, true)} disabled={busy || readingFiles || (!pendingQuestion && !pendingAttachmentsRef.current.length)}>إعادة المحاولة</button>
                 </div>
               )}
               {["nutrition", "pharmacy", "general"].includes(config.kind) && (
@@ -434,10 +484,12 @@ function SpecialistConversation({ config, initialDraft }) {
                     type="file"
                     accept="image/*,application/pdf,text/plain"
                     multiple
+                    disabled={busy || readingFiles}
                     onChange={(event) => { void addFiles(event.target.files); event.target.value = ""; }}
                   />
 
-                  {fileError && <p className="eye-specialist-ai-file-error" role="alert">{fileError}</p>}
+                  {readingFiles && <p role="status">جارٍ تجهيز المرفقات…</p>}
+              {fileError && <p className="eye-specialist-ai-file-error" role="alert">{fileError}</p>}
                   {!!selectedFiles.length && (
                     <div className="eye-specialist-ai-selected-files" aria-label="المرفقات المحددة">
                       {selectedFiles.map((file, index) => (
@@ -454,10 +506,10 @@ function SpecialistConversation({ config, initialDraft }) {
               <form className={`eye-specialist-ai-composer ${["nutrition", "pharmacy", "general"].includes(config.kind) ? "eye-specialist-ai-composer-nutrition" : ""}`} onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}>
                 {["nutrition", "pharmacy", "general"].includes(config.kind) && (
                   <div className="eye-specialist-ai-attach-actions">
-                    <button type="button" className="eye-specialist-ai-attach-button" onClick={() => fileInputRef.current?.click()} disabled={busy} aria-label="إرفاق صورة أو ملف" title="إرفاق صورة أو ملف">
+                    <button type="button" className="eye-specialist-ai-attach-button" onClick={() => fileInputRef.current?.click()} disabled={busy || readingFiles} aria-label="إرفاق صورة أو ملف" title="إرفاق صورة أو ملف">
                       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21.4 11.1-8.5 8.5a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
                     </button>
-                    <button type="button" className="eye-specialist-ai-attach-button" onClick={() => { void requestCamera("environment"); }} disabled={busy} aria-label="التقاط صورة بالكاميرا" title="التقاط صورة بالكاميرا">
+                    <button type="button" className="eye-specialist-ai-attach-button" onClick={() => { void requestCamera("environment"); }} disabled={busy || readingFiles} aria-label="التقاط صورة بالكاميرا" title="التقاط صورة بالكاميرا">
                       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v11H3V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.5"/></svg>
                     </button>
                   </div>
@@ -477,9 +529,9 @@ function SpecialistConversation({ config, initialDraft }) {
                       void sendMessage();
                     }
                   }}
-                  disabled={busy}
+                  disabled={busy || readingFiles}
                 />
-                <button className="eye-specialist-ai-send" type="submit" aria-label="إرسال الرسالة" title="إرسال الرسالة" disabled={busy || (!input.trim() && !selectedFiles.length)}><SendIcon /></button>
+                <button className="eye-specialist-ai-send" type="submit" aria-label="إرسال الرسالة" title="إرسال الرسالة" disabled={busy || readingFiles || (!input.trim() && !selectedFiles.length)}><SendIcon /></button>
               </form>
               <p className="eye-specialist-ai-composer-note">{["nutrition", "pharmacy", "general"].includes(config.kind) ? "يمكنك إرفاق صور وتقارير PDF أو TXT • حتى 5 ملفات، 8MB للملف • Enter للإرسال" : "Enter للإرسال • Shift + Enter لسطر جديد • المحادثة منفصلة عن مساعد تبيان"} • للاختبار التوعوي فقط، لا ترسل بيانات صحية أو شخصية حقيقية.</p>
             </div>
@@ -488,7 +540,7 @@ function SpecialistConversation({ config, initialDraft }) {
       </div>
       {["nutrition", "pharmacy", "general"].includes(config.kind) && cameraOpen && typeof document !== "undefined" && createPortal(
         <div className="eye-specialist-ai-camera-backdrop" role="dialog" aria-modal="true" aria-label="التقاط صورة">
-          <section className="eye-specialist-ai-camera-dialog">
+          <section className="eye-specialist-ai-camera-dialog" ref={cameraDialogRef}>
             <header className="eye-specialist-ai-camera-header">
               <strong>التقاط صورة</strong>
               <button type="button" onClick={closeCamera} aria-label="إغلاق الكاميرا">×</button>

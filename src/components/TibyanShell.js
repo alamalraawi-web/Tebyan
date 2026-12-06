@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { logout } from "../auth/authStore.js";
 
 const NavigationContext = createContext(null);
 
@@ -276,6 +277,15 @@ function TibyanShell({ children }) {
 
   const isAuthPage = authPages.includes(location.pathname);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  async function handleLogout() {
+    if (logoutBusy) return;
+    setLogoutBusy(true); setLogoutError("");
+    try { await logout(); setMenuOpen(false); navigateRouter("/login", { replace: true }); }
+    catch (error) { setLogoutError(error?.message || "تعذر تسجيل الخروج. أعد المحاولة."); }
+    finally { setLogoutBusy(false); }
+  }
 
   const navigationValue = useMemo(
     () => ({
@@ -361,9 +371,10 @@ function TibyanShell({ children }) {
                 <button type="button" onClick={() => { navigateRouter("/main/settings"); setMenuOpen(false); }}>
                   الإعدادات
                 </button>
-                <button type="button" className="logout" onClick={() => { navigateRouter("/login"); setMenuOpen(false); }}>
-                  خروج
+                <button type="button" className="logout" disabled={logoutBusy} onClick={() => void handleLogout()}>
+                  {logoutBusy ? "جارٍ الخروج…" : "خروج"}
                 </button>
+                {logoutError && <p role="alert" style={{ color: "#b42336", padding: 8, margin: 0, fontSize: 12 }}>{logoutError}</p>}
               </div>
             </nav>
           </header>

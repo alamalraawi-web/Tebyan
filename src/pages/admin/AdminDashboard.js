@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   AlertCircle,
@@ -44,6 +44,7 @@ import { AdminAccountDialog } from '../../admin/AdminAccounts.js';
 import { AdminFacilitiesOverview } from '../../facility/AdminFacilities.js';
 import { readAdminPreferences, saveAdminPreference, ADMIN_PREFERENCES_EVENT } from '../../admin/adminPreferences.js';
 import { loadCurrentUserPreferences, patchCurrentUserPreferences, readCachedUserPreferences } from '../../lib/userPreferences.js';
+import { getCurrentUser } from '../../auth/authStore.js';
 
 const EMPTY = {
   profiles: [], doctor_profiles: [], pharmacies: [], consultations: [], appointments: [],
@@ -51,7 +52,7 @@ const EMPTY = {
   connectedCount: 0, errors: [], refreshedAt: null,
 };
 
-const roleLabels = { patient: 'مريض', doctor: 'طبيب', pharmacist: 'صيدلي', clinic_owner: 'صاحب عيادة', lab_owner: 'صاحب مختبر', admin: 'إدارة', super_admin: 'مدير النظام' };
+const roleLabels = Object.freeze(Object.assign(Object.create(null), { patient: 'مريض', doctor: 'طبيب', pharmacist: 'صيدلي', clinic_owner: 'صاحب عيادة', lab_owner: 'صاحب مختبر', admin: 'إدارة', super_admin: 'مدير النظام' }));
 const roleTones = { patient: 'blue', doctor: 'teal', pharmacist: 'green', clinic_owner: 'teal', lab_owner: 'blue', admin: 'purple', super_admin: 'purple' };
 
 function fmtNumber(value) {
@@ -75,7 +76,7 @@ function statusMeta(status) {
     urgent: ['عاجلة', 'red'], cancelled: ['ملغاة', 'red'], rejected: ['مرفوضة', 'red'], inactive: ['غير نشط', 'gray'], offline: ['غير متاح', 'gray'], closed: ['مغلقة', 'gray'],
     busy: ['مشغول', 'amber'], transferred: ['محولة', 'violet'], delivering: ['قيد التوصيل', 'blue'], normal: ['عادية', 'gray'], suspended: ['موقوف', 'red'], blocked: ['محظور', 'red'],
   };
-  return map[key] || [status || 'غير محدد', 'gray'];
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : [String(status || 'غير محدد'), 'gray'];
 }
 
 function StatusBadge({ status, label }) {
@@ -469,89 +470,127 @@ function OperationsView({ data }) {
   );
 }
 
-function SettingsView({ data }) {
-  const [compact, setCompact] = useState(() => readAdminPreferences().compact);
-  const [motion, setMotion] = useState(() => readAdminPreferences().motion);
+function SettingsView({ data, user }) {
+  const userId = user?.id;
+  const [compact, setCompact] = useState(() => readAdminPreferences(userId).compact);
+  const [motion, setMotion] = useState(() => readAdminPreferences(userId).motion);
   const [preferenceError, setPreferenceError] = useState('');
-  const [appearance, setAppearance] = useState(readCachedUserPreferences);
-  const [appearanceSaving, setAppearanceSaving] = useState(false);
+  const [appearance, setAppearance] = useState(() => readCachedUserPreferences(userId));
   const [appearanceError, setAppearanceError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [loadRevision, setLoadRevision] = useState(0);
+  const [savingKey, setSavingKey] = useState('');
+  const pending = useRef(null);
+  const alive = useRef(true);
+  const identity = useRef(userId);
+  const editVersion = useRef(0);
+  identity.current = userId;
+  const appearanceSaving = savingKey === 'appearance';
+  const settingsBusy = Boolean(savingKey) || !userId;
+  const applyPreferences = (value) => {
+    setAppearance(value);
+    setCompact(Boolean(value.adminCompact));
+    setMotion(value.adminMotion !== false);
+  };
   useEffect(() => {
     document.documentElement.dataset.adminCompact = compact ? 'true' : '';
     document.documentElement.dataset.adminMotion = motion ? 'on' : 'off';
   }, [compact, motion]);
   useEffect(() => {
     let active = true;
-    const syncAppearance = (event) => {
-      if (active) setAppearance(event?.detail || readCachedUserPreferences());
-    };
-    void loadCurrentUserPreferences().then((current) => {
-      if (active) setAppearance(current);
-    });
-    window.addEventListener('tibyan:settings-changed', syncAppearance);
-    return () => {
-      active = false;
-      window.removeEventListener('tibyan:settings-changed', syncAppearance);
-    };
-  }, []);
-  useEffect(() => {
+    alive.current = true;
+    pending.current = null;
+    const version = ++editVersion.current;
+    setSavingKey(''); setPreferenceError(''); setAppearanceError(''); setLoadError('');
+    applyPreferences(readCachedUserPreferences(userId));
+    const current = () => active && identity.current === userId && getCurrentUser()?.id === userId;
     const sync = () => {
-      const current = readAdminPreferences();
-      setCompact(current.compact);
-      setMotion(current.motion);
+      if (current() && !pending.current) applyPreferences(readCachedUserPreferences(userId));
     };
+    if (userId) void loadCurrentUserPreferences({ throwOnError: true }).then((value) => {
+      if (current() && version === editVersion.current) applyPreferences(value);
+    }).catch((failure) => {
+      if (current() && version === editVersion.current && failure?.message !== 'SESSION_CHANGED') {
+        setLoadError('تعذر تحميل آخر تفضيلات حسابك. تحقق من الاتصال ثم أعد المحاولة.');
+      }
+    });
     window.addEventListener(ADMIN_PREFERENCES_EVENT, sync);
     window.addEventListener('tibyan:settings-changed', sync);
     window.addEventListener('tibyan:auth-changed', sync);
     return () => {
+      active = false; alive.current = false; pending.current = null;
+      editVersion.current += 1;
       window.removeEventListener(ADMIN_PREFERENCES_EVENT, sync);
       window.removeEventListener('tibyan:settings-changed', sync);
       window.removeEventListener('tibyan:auth-changed', sync);
     };
-  }, []);
+  }, [userId, loadRevision]);
+  function beginSave(key) {
+    if (pending.current || !userId || getCurrentUser()?.id !== userId) return null;
+    const token = { userId, version: ++editVersion.current };
+    pending.current = token;
+    setSavingKey(key); setLoadError('');
+    return token;
+  }
+  function isCurrentSave(token) {
+    return alive.current && pending.current === token && identity.current === token.userId && getCurrentUser()?.id === token.userId;
+  }
+  function finishSave(token) {
+    if (pending.current !== token) return;
+    pending.current = null;
+    if (alive.current && identity.current === token.userId && getCurrentUser()?.id === token.userId) setSavingKey('');
+  }
   async function saveAppearance(key, value) {
-    if (appearanceSaving) return;
+    const token = beginSave('appearance');
+    if (!token) return;
     const previous = appearance;
-    const next = { ...appearance, [key]: value };
-    setAppearance(next);
-    setAppearanceSaving(true);
-    setAppearanceError('');
+    setAppearance({ ...appearance, [key]: value }); setAppearanceError('');
     try {
-      setAppearance(await patchCurrentUserPreferences({ [key]: value }));
-    } catch (error) {
-      setAppearance(previous);
-      setAppearanceError(error?.message || 'تعذر حفظ لغة أو مظهر الحساب.');
-    } finally {
-      setAppearanceSaving(false);
-    }
+      const saved = await patchCurrentUserPreferences({ [key]: value }, token.userId);
+      if (isCurrentSave(token)) applyPreferences(saved);
+    } catch (failure) {
+      if (isCurrentSave(token)) {
+        setAppearance(previous);
+        setAppearanceError(failure?.message === 'SESSION_CHANGED' ? 'تغيّرت جلسة الدخول. أعد فتح الإعدادات.' : 'تعذر حفظ تفضيلات المظهر واللغة. تحقق من الاتصال ثم أعد المحاولة.');
+      }
+    } finally { finishSave(token); }
   }
   async function save(key, value, setter) {
+    const token = beginSave(key);
+    if (!token) return false;
     const previous = key === 'compact' ? compact : motion;
-    setter(value);
-    setPreferenceError('');
+    setter?.(value); setPreferenceError('');
     try {
-      await saveAdminPreference(key, value);
-    } catch (error) {
-      setter(previous);
-      setPreferenceError(error?.message || 'تعذر حفظ التفضيل في حسابك.');
-    }
+      const saved = await saveAdminPreference(key, value, token.userId);
+      if (isCurrentSave(token)) applyPreferences(saved);
+      return saved;
+    } catch (failure) {
+      if (isCurrentSave(token)) {
+        setter?.(previous);
+        if (key !== 'refreshSeconds') setPreferenceError(failure?.message === 'SESSION_CHANGED' ? 'تغيّرت جلسة الدخول. أعد فتح الإعدادات.' : 'تعذر حفظ تفضيلات لوحة الإدارة. تحقق من الاتصال ثم أعد المحاولة.');
+      }
+      throw failure;
+    } finally { finishSave(token); }
   }
   return (
     <div className="admin-settings-grid">
       <Panel title="تفضيلات لوحة الإدارة" subtitle="هذه الإعدادات تخص تجربة لوحة التحكم على هذا الجهاز" icon={Settings}>
         <div className="admin-settings-list">
-          <label><span className="admin-setting-icon"><BarChart3 /></span><div><strong>العرض المضغوط</strong><small>تقليل المسافات لعرض معلومات أكثر على الشاشات الكبيرة.</small></div><input type="checkbox" checked={compact} onChange={(e) => void save('compact', e.target.checked, setCompact)} /></label>
-          <label><span className="admin-setting-icon"><Sparkles /></span><div><strong>الحركات البصرية</strong><small>تشغيل الحركات الهادئة في البطاقات ومؤشر نبض تبيان.</small></div><input type="checkbox" checked={motion} onChange={(e) => void save('motion', e.target.checked, setMotion)} /></label>
+          <label><span className="admin-setting-icon"><BarChart3 /></span><div><strong>العرض المضغوط</strong><small>تقليل المسافات لعرض معلومات أكثر على الشاشات الكبيرة.</small></div><input type="checkbox" checked={compact} disabled={settingsBusy} onChange={(e) => void save('compact', e.target.checked, setCompact).catch(() => {})} /></label>
+          <label><span className="admin-setting-icon"><Sparkles /></span><div><strong>الحركات البصرية</strong><small>تشغيل الحركات الهادئة في البطاقات ومؤشر نبض تبيان.</small></div><input type="checkbox" checked={motion} disabled={settingsBusy} onChange={(e) => void save('motion', e.target.checked, setMotion).catch(() => {})} /></label>
         </div>
-        <AdminRefreshPreferences />
+        <AdminRefreshPreferences expectedUserId={userId} disabled={settingsBusy} savePreference={(value) => save('refreshSeconds', value)} />
+        {!!savingKey && !appearanceSaving && savingKey !== 'refreshSeconds' && <p role="status">جارٍ حفظ تفضيلات اللوحة…</p>}
+        {preferenceError && <p className="admin-control-message error" role="alert">{preferenceError}</p>}
       </Panel>
       <Panel title="المظهر واللغة" subtitle="تفضيلات شخصية محفوظة لحساب المدير الحالي" icon={Palette}>
         <div className="admin-settings-list">
-          <label><span className="admin-setting-icon"><Moon /></span><div><strong>مظهر التطبيق</strong><small>يُطبّق على جميع صفحات حسابك.</small></div><select value={appearance.theme} disabled={appearanceSaving} onChange={(event) => void saveAppearance('theme', event.target.value)}><option value="light">نهاري</option><option value="dark">ليلي</option><option value="system">حسب الجهاز</option></select></label>
-          <label><span className="admin-setting-icon"><Languages /></span><div><strong>لغة التطبيق</strong><small>لغة حسابك وردود المساعدين.</small></div><select value={appearance.language} disabled={appearanceSaving} onChange={(event) => void saveAppearance('language', event.target.value)}><option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="tr">Türkçe</option><option value="zh">简体中文</option></select></label>
+          <label><span className="admin-setting-icon"><Moon /></span><div><strong>مظهر التطبيق</strong><small>يُطبّق على جميع صفحات حسابك.</small></div><select value={appearance.theme} disabled={settingsBusy} onChange={(event) => void saveAppearance('theme', event.target.value)}><option value="light">نهاري</option><option value="dark">ليلي</option><option value="system">حسب الجهاز</option></select></label>
+          <label><span className="admin-setting-icon"><Languages /></span><div><strong>لغة التطبيق</strong><small>لغة حسابك وردود المساعدين.</small></div><select value={appearance.language} disabled={settingsBusy} onChange={(event) => void saveAppearance('language', event.target.value)}><option value="ar">العربية</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option><option value="de">Deutsch</option><option value="tr">Türkçe</option><option value="zh">简体中文</option></select></label>
         </div>
         {appearanceSaving && <p role="status">جارٍ حفظ التفضيلات…</p>}
         {appearanceError && <p className="admin-control-message error" role="alert">{appearanceError}</p>}
+        {loadError && <div className="admin-control-message error" role="alert"><span>{loadError}</span><button type="button" className="admin-control-button" disabled={settingsBusy} onClick={() => setLoadRevision((value) => value + 1)}>إعادة التحميل</button></div>}
       </Panel>
       <Panel title="حالة الاتصال" subtitle="مصادر Supabase التي استطاعت لوحة الإدارة قراءتها" icon={ShieldCheck}>
         <div className="admin-connection-score"><div><strong>{data.connectedCount}</strong><span>من {data.sourceCount}</span></div><p>{data.connectedCount === data.sourceCount ? 'كل مصادر البيانات المطلوبة متصلة وجاهزة.' : 'بعض الجداول محمية أو غير متاحة لهذا الحساب. راجع سياسات RLS لحساب الإدارة.'}</p></div>
@@ -572,7 +611,7 @@ export default function AdminDashboard({ view = 'overview' }) {
   else if (view === 'pharmacies') content = <PharmaciesView data={data} />;
   else if (view === 'consultations') content = <ConsultationsView data={data} />;
   else if (view === 'operations') content = <OperationsView data={data} />;
-  else if (view === 'settings') content = <SettingsView data={data} />;
+  else if (view === 'settings') content = <SettingsView data={data} user={user} />;
   else content = <Overview data={data} user={user} />;
   return <AdminControlProvider snapshot={data} user={user} refresh={refresh}>{content}</AdminControlProvider>;
 }

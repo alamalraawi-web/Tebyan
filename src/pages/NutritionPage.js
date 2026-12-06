@@ -171,6 +171,7 @@ function NutritionHome() {
   const [requestBusy, setRequestBusy] = useState(false);
   const requestLock = useRef(false);
   const requestAttempt = useRef(null);
+  const dialogRef = useRef(null);
   const [latestRequest, setLatestRequest] = useState('');
   const {data: availableDoctors, error: doctorsError} = useRemote('nutrition-providers:'+(getCurrentUser()?.id||''),()=>result(supabase.from('doctor_directory').select('doctor_id,full_name,specialty').order('full_name')));
   const [activeMode, setActiveMode] = useState(null);
@@ -197,6 +198,30 @@ function NutritionHome() {
     setMessage("");
     setConfirmed(false);
   }
+
+  useEffect(() => {
+    if (!activeMode) return undefined;
+    const previousFocus = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const dialog = dialogRef.current;
+    const focusable = () => [...(dialog?.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]') || [])].filter(node => node.getClientRects().length);
+    (focusable()[0] || dialog)?.focus();
+    const onKey = (event) => {
+      if (event.key === "Escape" && !requestLock.current) { event.preventDefault(); closeModal(); }
+      if (event.key !== "Tab") return;
+      const nodes = focusable(), first = nodes[0], last = nodes[nodes.length - 1];
+      if (!first) { event.preventDefault(); dialog?.focus(); }
+      else if (event.shiftKey && (document.activeElement === first || !dialog?.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+      if (previousFocus?.isConnected) previousFocus.focus?.();
+    };
+  }, [activeMode]);
 
   useEffect(() => {
     setStorageReady(false);
@@ -237,7 +262,7 @@ function NutritionHome() {
   function goTo(nextView) {
     setView(nextView);
     setMenuOpen(false);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: window.__TIBYAN_SETTINGS__?.reducedMotion || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth" });
   }
 
   function confirmAi() {
@@ -253,7 +278,9 @@ function NutritionHome() {
     if(!requestAttempt.current||requestAttempt.current.signature!==signature)requestAttempt.current={id:crypto.randomUUID(),signature};
     try {
       let row=await result(supabase.from('nutrition_requests').select('*').eq('id',requestAttempt.current.id).eq('user_id',user.id).maybeSingle());
+      if (getCurrentUser()?.id !== user.id) return;
       if(!row)row=await result(supabase.from('nutrition_requests').insert({id:requestAttempt.current.id,user_id:user.id,request_type:'human',specialist_user_id:specialist,goal,question:message.trim(),status:'new',metadata:{source:'nutrition_page'}}).select('*').single());
+      if (getCurrentUser()?.id !== user.id) return;
       setLatestRequest(row.id);setConfirmed(true);announceRefresh();
     }catch(e){setRequestError(friendlyError(e));}finally{requestLock.current=false;setRequestBusy(false);}
   }
@@ -375,8 +402,8 @@ function NutritionHome() {
         <div className="nutrition-modal" onMouseDown={(event) => {
           if (event.target === event.currentTarget) closeModal();
         }}>
-          <section className="nutrition-dialog">
-            <button type="button" className="nutrition-close" onClick={closeModal}>
+          <section ref={dialogRef} className="nutrition-dialog" role="dialog" aria-modal="true" aria-labelledby="nutrition-dialog-title" tabIndex={-1}>
+            <button type="button" className="nutrition-close" onClick={closeModal} aria-label="إغلاق النافذة" disabled={requestBusy}>
               <CloseIcon />
             </button>
 
@@ -386,14 +413,14 @@ function NutritionHome() {
               </span>
               <div>
                 <small>{activeMode === "ai" ? "استشارة فورية" : "حجز موعد"}</small>
-                <h2>{activeMode === "ai" ? "دكتور التغذية الذكي" : "المتابعة الغذائية البشرية"}</h2>
+                <h2 id="nutrition-dialog-title">{activeMode === "ai" ? "دكتور التغذية الذكي" : "المتابعة الغذائية البشرية"}</h2>
               </div>
             </div>
 
             {activeMode === "ai" ? (
               <div className="nutrition-form">
-                <label>هدفك الغذائي</label>
-                <select value={goal} onChange={(event) => setGoal(event.target.value)}>
+                <label htmlFor="nutrition-goal">هدفك الغذائي</label>
+                <select id="nutrition-goal" value={goal} onChange={(event) => setGoal(event.target.value)}>
                   <option>تحسين نمط الغذاء</option>
                   <option>إنقاص الوزن</option>
                   <option>زيادة الوزن بشكل صحي</option>
@@ -401,8 +428,8 @@ function NutritionHome() {
                   <option>متابعة حالة مزمنة</option>
                 </select>
 
-                <label>اكتب سؤالك</label>
-                <textarea
+                <label htmlFor="nutrition-ai-question">اكتب سؤالك</label>
+                <textarea id="nutrition-ai-question"
                   value={message}
                   onChange={(event) => setMessage(event.target.value)}
                   placeholder="مثال: أريد خطة غذائية يومية تناسب وقت عملي..."

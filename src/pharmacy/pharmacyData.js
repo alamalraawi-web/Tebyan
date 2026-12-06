@@ -88,19 +88,19 @@ export function orderTotal(order) {
 }
 
 export function getOrderStatus(status) {
-  return ORDER_STATUSES[status] || { label: status || 'غير محدد', tone: 'neutral' };
+  return Object.prototype.hasOwnProperty.call(ORDER_STATUSES,status) ? ORDER_STATUSES[status] : {label:String(status||'غير محدد'),tone:'neutral'};
 }
 
 export function getPrescriptionStatus(status) {
-  return PRESCRIPTION_STATUSES[status] || { label: status || 'غير محدد', tone: 'neutral' };
+  return Object.prototype.hasOwnProperty.call(PRESCRIPTION_STATUSES,status) ? PRESCRIPTION_STATUSES[status] : {label:String(status||'غير محدد'),tone:'neutral'};
 }
 
 export function getConsultationStatus(status) {
-  return CONSULTATION_STATUSES[status] || { label: status || 'غير محدد', tone: 'neutral' };
+  return Object.prototype.hasOwnProperty.call(CONSULTATION_STATUSES,status) ? CONSULTATION_STATUSES[status] : {label:String(status||'غير محدد'),tone:'neutral'};
 }
 
 export function getInventoryStatus(status) {
-  return INVENTORY_STATUSES[status] || { label: status || 'غير محدد', tone: 'neutral' };
+  return Object.prototype.hasOwnProperty.call(INVENTORY_STATUSES,status) ? INVENTORY_STATUSES[status] : {label:String(status||'غير محدد'),tone:'neutral'};
 }
 
 export function createInitialPharmacyData(user = {}) {
@@ -148,4 +148,11 @@ export function createInitialPharmacyData(user = {}) {
     reportSeries: [],
     lastUpdatedAt: null,
   };
+}
+
+// Quoting CSV cells alone does not prevent spreadsheet formula execution.
+export function csvCell(value) {
+  const text=String(value??'');
+  const safe=/^[\s\uFEFF]*[=+@-]/.test(text)?`'${text}`:text;
+  return `"${safe.replaceAll('"','""')}"`;
 }

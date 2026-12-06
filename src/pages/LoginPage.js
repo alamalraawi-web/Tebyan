@@ -20,7 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { login, restoreSession, roleHome } from "../auth/authStore.js";
+import { login, restoreSession, roleHome, normalizeDigits } from "../auth/authStore.js";
 import TibyanBrandLogo from "../components/TibyanBrandLogo.js";
 
 function HeartPulseIcon(props) {
@@ -289,7 +289,7 @@ function LoginPage() {
     const { name, value } = event.target;
     const nextValue =
       name === "password"
-        ? value.replace(/\D/g, "").slice(0, 6)
+        ? normalizeDigits(value).replace(/\D/g, "").slice(0, 6)
         : value;
 
     setFormData((current) => ({
@@ -370,7 +370,7 @@ function LoginPage() {
               : error?.message === "INVALID_PIN"
                 ? "رمز الدخول يجب أن يكون 6 أرقام."
                 : error?.message === "AUTH_CONFIRMATION_REQUIRED"
-                  ? "الحساب يحتاج تفعيل إعداد المصادقة. أوقف Confirm email في Supabase."
+                  ? "تعذر إكمال تفعيل الحساب. تواصل مع إدارة تبيان للمساعدة."
                   : error?.message === "ACCOUNT_INACTIVE"
                     ? "هذا الحساب غير نشط حاليًا."
                     : error?.message === "RATE_LIMIT"
@@ -395,7 +395,7 @@ function LoginPage() {
   }
 
   function handleResetCodeChange(index, value) {
-    const cleanValue = value.replace(/\D/g, "").slice(-1);
+    const cleanValue = normalizeDigits(value).replace(/\D/g, "").slice(-1);
     const nextCode = [...resetCode];
     nextCode[index] = cleanValue;
     setResetCode(nextCode);
@@ -417,8 +417,7 @@ function LoginPage() {
   }
 
   function handleResetCodePaste(event) {
-    const pastedCode = event.clipboardData
-      .getData("text")
+    const pastedCode = normalizeDigits(event.clipboardData.getData("text"))
       .replace(/\D/g, "")
       .slice(0, RESET_CODE_LENGTH);
 
@@ -623,7 +622,7 @@ function LoginPage() {
                         type="tel"
                         dir="ltr"
                         inputMode="tel"
-                        autoComplete="off"
+                        autoComplete="username"
                         placeholder="05xxxxxxxx"
                         value={formData.phone}
                         onChange={handleChange}
@@ -646,7 +645,7 @@ function LoginPage() {
                         type={showPassword ? "text" : "password"}
                         dir="ltr"
                         inputMode="numeric"
-                        autoComplete="one-time-code"
+                        autoComplete="current-password"
                         placeholder="••••••"
                         maxLength={6}
                         value={formData.password}
@@ -698,6 +697,7 @@ function LoginPage() {
                     )}
                   </button>
 
+                  <button type="button" className="tebyan-forgot-password" disabled={isBusy} onClick={() => navigate("/forgot-password")}>نسيت رمز الدخول؟</button>
                 </form>
 
                 <p className="tebyan-signup-link">

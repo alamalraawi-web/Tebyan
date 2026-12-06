@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabaseClient.js';
+import { businessDate } from '../lib/businessDate.js';
 
 const SOURCES = [
   ['profiles', 'المستخدمون'],
@@ -98,14 +99,13 @@ export function getRowDate(row) {
 }
 
 export function groupLastSevenDays(rows) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = new Date(`${businessDate()}T12:00:00Z`);
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(today);
-    date.setDate(today.getDate() - (6 - index));
+    date.setUTCDate(today.getUTCDate() - (6 - index));
     return {
       key: date.toISOString().slice(0, 10),
-      label: date.toLocaleDateString('ar-SA', { weekday: 'short' }),
+      label: date.toLocaleDateString('ar-SA', { weekday: 'short', timeZone: 'Asia/Riyadh' }),
       date,
       value: 0,
     };
@@ -114,22 +114,23 @@ export function groupLastSevenDays(rows) {
   (rows || []).forEach((row) => {
     const date = rowDate(row);
     if (!date) return;
-    const key = new Date(date.getFullYear(), date.getMonth(), date.getDate()).toISOString().slice(0, 10);
+    const key = businessDate(date);
     if (map.has(key)) map.get(key).value += 1;
   });
   return days;
 }
 
 export function countRecent(rows, days = 7, offsetDays = 0) {
-  const end = new Date();
-  end.setHours(23, 59, 59, 999);
-  end.setDate(end.getDate() - offsetDays);
+  const end = new Date(`${businessDate()}T12:00:00Z`);
+  end.setUTCDate(end.getUTCDate() - offsetDays);
   const start = new Date(end);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - days + 1);
+  start.setUTCDate(start.getUTCDate() - days + 1);
+  const endKey = end.toISOString().slice(0, 10);
+  const startKey = start.toISOString().slice(0, 10);
   return (rows || []).filter((row) => {
     const date = rowDate(row);
-    return date && date >= start && date <= end;
+    const key = date ? businessDate(date) : '';
+    return key && key >= startKey && key <= endKey;
   }).length;
 }
 

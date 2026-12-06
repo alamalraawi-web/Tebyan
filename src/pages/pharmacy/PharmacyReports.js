@@ -1,3 +1,4 @@
+import { businessDate, startOfBusinessPeriod } from '../../lib/businessDate.js';
 import { useMemo, useState } from 'react';
 import {
   BarChart3,
@@ -20,6 +21,7 @@ import {
   formatCurrency,
   getOrderStatus,
   orderTotal,
+  csvCell,
 } from '../../pharmacy/pharmacyData.js';
 
 const periodOptions = [
@@ -29,34 +31,29 @@ const periodOptions = [
   ['quarter', 'آخر 3 أشهر'],
 ];
 
-function startOfPeriod(period) {
-  const now = new Date();
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  if (period === 'week') start.setDate(start.getDate() - 6);
-  if (period === 'month') start.setDate(start.getDate() - 29);
-  if (period === 'quarter') start.setDate(start.getDate() - 89);
-  return start;
-}
+function startOfPeriod(period) { return startOfBusinessPeriod(period); }
+
 function buildActualSeries(orders, period) {
-  const filtered = orders.filter((order) => new Date(order.createdAt) >= startOfPeriod(period));
+  const filtered = orders.filter(order=>order.status==='completed'&&new Date(order.createdAt)>=startOfPeriod(period)&&new Date(order.createdAt)<=new Date());
   const bucket = new Map();
   filtered.forEach((order) => {
     const date = new Date(order.createdAt);
     let key; let label;
     if (period === 'today') {
-      key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}-${date.getHours()}`;
-      label = date.toLocaleTimeString('ar-SA', { hour: '2-digit' });
+      const hour=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',hour:'2-digit',hourCycle:'h23'}).format(date);
+      key=`${businessDate(date)}-${hour}`;
+      label=date.toLocaleTimeString('ar-SA',{timeZone:'Asia/Riyadh',hour:'2-digit'});
     } else if (period === 'week') {
-      key = date.toISOString().slice(0, 10);
-      label = date.toLocaleDateString('ar-SA', { weekday: 'short' });
+      key = businessDate(date);
+      label = date.toLocaleDateString('ar-SA', {timeZone:'Asia/Riyadh',weekday:'short'});
     } else if (period === 'month') {
-      const week = Math.floor((date.getDate() - 1) / 7) + 1;
-      key = `${date.getFullYear()}-${date.getMonth()}-W${week}`;
+      const day=businessDate(date);
+      const week=Math.floor((Number(day.slice(8,10))-1)/7)+1;
+      key=`${day.slice(0,7)}-W${week}`;
       label = `الأسبوع ${week}`;
     } else {
-      key = `${date.getFullYear()}-${date.getMonth()}`;
-      label = date.toLocaleDateString('ar-SA', { month: 'short' });
+      key=businessDate(date).slice(0,7);
+      label = date.toLocaleDateString('ar-SA', {timeZone:'Asia/Riyadh',calendar:'gregory',month:'short',year:'numeric'});
     }
     const current = bucket.get(key) || { day: label, orders: 0, sales: 0, sort: date.getTime() };
     current.orders += 1;
@@ -68,7 +65,7 @@ function buildActualSeries(orders, period) {
 }
 
 function downloadReport(rows) {
-  const csv = `\uFEFF${rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\n')}`;
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\n')}`;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -81,19 +78,19 @@ function downloadReport(rows) {
 export default function PharmacyReports() {
   const { data } = usePharmacyStore();
   const [period, setPeriod] = useState('week');
-  const periodOrders = useMemo(() => data.orders.filter((order) => new Date(order.createdAt) >= startOfPeriod(period)), [data.orders, period]);
+  const periodOrders = useMemo(() => data.orders.filter(order=>new Date(order.createdAt)>=startOfPeriod(period)&&new Date(order.createdAt)<=new Date()), [data.orders, period]);
   const reportSeries = useMemo(() => buildActualSeries(data.orders, period), [data.orders, period]);
 
   const metrics = useMemo(() => {
     const completed = periodOrders.filter((order) => order.status === 'completed');
-    const gross = periodOrders.reduce((sum, order) => sum + orderTotal(order), 0);
+    const gross = completed.reduce((sum, order) => sum + orderTotal(order), 0);
     const completedGross = completed.reduce((sum, order) => sum + orderTotal(order), 0);
-    const customers = new Set(periodOrders.map((order) => order.customer.id)).size;
+    const customers=new Set(periodOrders.map(order=>order.customer.accountId||String(order.customer.phone||'').replace(/[^0-9+]/g,'')).filter(Boolean)).size;
     const deliveries = periodOrders.filter((order) => order.fulfillment === 'delivery').length;
     return {
       orders: periodOrders.length,
       sales: gross,
-      average: gross / Math.max(periodOrders.length, 1),
+      average: gross / Math.max(completed.length, 1),
       completionRate: (completed.length / Math.max(periodOrders.length, 1)) * 100,
       customers,
       deliveries,
@@ -103,7 +100,7 @@ export default function PharmacyReports() {
 
   const topMedicines = useMemo(() => {
     const map = new Map();
-    periodOrders.forEach((order) => order.medicines.forEach((medicine) => {
+    periodOrders.filter(order=>order.status==='completed').forEach((order) => order.medicines.forEach((medicine) => {
       const current = map.get(medicine.name) || { name: medicine.name, quantity: 0, sales: 0 };
       current.quantity += Number(medicine.quantity || 0);
       current.sales += Number(medicine.quantity || 0) * Number(medicine.price || 0);
@@ -133,7 +130,7 @@ export default function PharmacyReports() {
       ['الفترة', periodOptions.find(([key]) => key === period)?.[1]],
       ['إجمالي الطلبات', metrics.orders],
       ['إجمالي المبيعات', metrics.sales],
-      ['متوسط قيمة الطلب', metrics.average.toFixed(2)],
+      ['متوسط قيمة الطلب المكتمل', metrics.average.toFixed(2)],
       ['نسبة الإكمال', `${metrics.completionRate.toFixed(1)}%`],
       [],
       ['الأدوية الأكثر طلبًا', 'الكمية', 'المبيعات'],
@@ -161,21 +158,21 @@ export default function PharmacyReports() {
 
       <section className="pharmacy-report-kpis">
         <article><span className="tone-blue"><ShoppingBag /></span><div><small>إجمالي الطلبات</small><strong>{metrics.orders}</strong><p>من السجلات الفعلية خلال الفترة</p></div></article>
-        <article><span className="tone-green"><CircleDollarSign /></span><div><small>إجمالي المبيعات</small><strong>{formatCurrency(metrics.sales)}</strong><p>إجمالي القيم المسجلة فعليًا</p></div></article>
-        <article><span className="tone-purple"><PackageCheck /></span><div><small>متوسط الطلب</small><strong>{formatCurrency(metrics.average)}</strong><p>قيمة متوسطة لكل عملية</p></div></article>
+        <article><span className="tone-green"><CircleDollarSign /></span><div><small>مبيعات الطلبات المكتملة</small><strong>{formatCurrency(metrics.sales)}</strong><p>قيمة الطلبات المكتملة خلال الفترة</p></div></article>
+        <article><span className="tone-purple"><PackageCheck /></span><div><small>متوسط الطلب المكتمل</small><strong>{formatCurrency(metrics.average)}</strong><p>متوسط قيمة الطلبات المكتملة</p></div></article>
         <article><span className="tone-cyan"><CheckCircle2 /></span><div><small>معدل الإكمال</small><strong>{metrics.completionRate.toFixed(0)}%</strong><p>من الطلبات المسجلة</p></div></article>
-        <article><span className="tone-orange"><UsersRound /></span><div><small>عملاء نشطون</small><strong>{metrics.customers}</strong><p>خلال الفترة المحددة</p></div></article>
+        <article><span className="tone-orange"><UsersRound /></span><div><small>عملاء نشطون</small><strong>{metrics.customers}</strong><p>حسابات أو أرقام هاتف مميزة</p></div></article>
         <article><span className="tone-red"><Truck /></span><div><small>طلبات التوصيل</small><strong>{metrics.deliveries}</strong><p>إلى عناوين العملاء</p></div></article>
       </section>
 
       <section className="pharmacy-report-grid main">
         <article className="pharmacy-panel pharmacy-report-sales-chart">
-          <header className="pharmacy-panel-head"><div><span className="pharmacy-panel-icon"><BarChart3 /></span><div><h2>حركة المبيعات</h2><p>مقارنة يومية لقيمة المبيعات</p></div></div><span className="pharmacy-soft-chip"><TrendingUp /> بيانات فعلية</span></header>
+          <header className="pharmacy-panel-head"><div><span className="pharmacy-panel-icon"><BarChart3 /></span><div><h2>حركة المبيعات</h2><p>قيمة الطلبات المكتملة خلال الفترة</p></div></div><span className="pharmacy-soft-chip"><TrendingUp /> بيانات فعلية</span></header>
           <div className="pharmacy-report-bars">
             {reportSeries.map((item) => (
               <div key={item.day}>
                 <span>{formatCurrency(item.sales)}</span>
-                <div><i style={{ height: `${Math.max(12, (item.sales / maxSales) * 100)}%` }} /></div>
+                <div><i style={{ height: `${Math.max(0, (item.sales / maxSales) * 100)}%` }} /></div>
                 <small>{item.day}</small>
               </div>
             ))}

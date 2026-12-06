@@ -1,3 +1,4 @@
+import { createClient } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient.js';
 import { IS_ADMIN_PORTAL, isPortalRoleAllowed, wrongPortalError } from '../lib/portalMode.js';
 
@@ -26,7 +27,7 @@ const SPECIALTY_ALIASES = {
 
 function canonicalSpecialtyName(value) {
   const text = String(value || '').trim();
-  return SPECIALTY_ALIASES[text] || text;
+  return Object.prototype.hasOwnProperty.call(SPECIALTY_ALIASES, text) ? SPECIALTY_ALIASES[text] : text;
 }
 
 async function repairDoctorSpecialty(userId, doctor) {
@@ -78,9 +79,16 @@ export function roleHome(role) {
   return '/home';
 }
 
+// Keep Arabic, Persian, and Latin digits consistent across all account forms.
+export function normalizeDigits(value) {
+  return String(value ?? '').replace(/[٠-٩۰-۹]/g, (digit) =>
+    String(digit.charCodeAt(0) - (digit >= '۰' ? 1776 : 1632))
+  );
+}
+
 // نوحّد صيغة الرقم حتى ينجح الدخول حتى لو كُتب بمسافات أو شرطات.
 export function normalizePhone(value) {
-  let digits = String(value || '').replace(/\D/g, '');
+  let digits = normalizeDigits(value).replace(/\D/g, '');
   if (digits.startsWith('00')) digits = digits.slice(2);
   return digits;
 }
@@ -104,8 +112,17 @@ function authEmailForPhone(phoneValue) {
   return `${phone}@${PHONE_LOGIN_DOMAIN}`;
 }
 
+function clearSensitiveDrafts(userId) {
+  if (!userId) return;
+  try {
+    localStorage.removeItem(`tebyan-consultation-draft-v2:${userId}`);
+  } catch {}
+}
+
 function cacheUser(user) {
-  if (getCurrentUser()?.id && getCurrentUser().id !== user.id) {
+  const previousId = readJson(SESSION_KEY, null)?.user?.id;
+  if (previousId && previousId !== user.id) {
+    clearSensitiveDrafts(previousId);
     delete window.__TIBYAN_PROFILE__;
     delete window.__TIBYAN_SETTINGS__;
     try {
@@ -149,10 +166,12 @@ async function cacheAuthenticatedUser(user) {
 
 function clearCachedUser() {
   delete window.__TIBYAN_PROFILE__; delete window.__TIBYAN_SETTINGS__;
-  localStorage.removeItem(SESSION_KEY);
-  localStorage.removeItem(LEGACY_USER_KEY);
-  localStorage.removeItem(LEGACY_PROFILE_KEY);
-  localStorage.removeItem("tibyan-app-settings-v1");
+  try {
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(LEGACY_USER_KEY);
+    localStorage.removeItem(LEGACY_PROFILE_KEY);
+    localStorage.removeItem("tibyan-app-settings-v1");
+  } catch {}
   window.dispatchEvent(new Event('tibyan:auth-changed'));
 }
 
@@ -202,7 +221,7 @@ async function loadProfile(authUser) {
     email: profile.metadata?.contact_email || authUser.user_metadata?.contact_email || '',
     role: profile.role || 'patient',
     fullName: profile.full_name || '',
-    phone: profile.phone || authUser.user_metadata?.phone || '',
+    phone: profile.phone ?? '',
     loginPhone: authUser.user_metadata?.phone || profile.phone || '',
     birthDate: profile.birth_date || null,
     gender: profile.gender || null,
@@ -337,7 +356,7 @@ async function loadPortalProfile(authUser) {
 export async function createAccount(account) {
   if (IS_ADMIN_PORTAL || !isPortalRoleAllowed(account.role || 'patient')) throw wrongPortalError();
   const phone = normalizePhone(account.phone);
-  const pin = String(account.pin ?? account.password ?? '');
+  const pin = normalizeDigits(account.pin ?? account.password ?? '').trim();
   const contactEmail = String(account.email || '').trim().toLowerCase();
 
   assertPhone(phone);
@@ -409,7 +428,7 @@ export async function createAccount(account) {
 
 export async function login(phoneValue, pinValue) {
   const phone = normalizePhone(phoneValue);
-  const pin = String(pinValue || '');
+  const pin = normalizeDigits(pinValue).trim();
 
   assertPhone(phone);
   assertPin(pin);
@@ -457,41 +476,102 @@ export async function restoreSession() {
 }
 
 export async function logout() {
+  const userId = readJson(SESSION_KEY, null)?.user?.id;
   try {
-    await supabase.auth.signOut({ scope: 'local' });
-  } finally {
-    clearCachedUser();
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    if (error) throw error;
+  } catch (cause) {
+    // Preserve the real signed-in state if the provider could not sign out.
+    // A cleared UI cache must never masquerade as an invalidated auth session.
+    throw Object.assign(new Error('تعذر تسجيل الخروج. تحقق من الاتصال ثم أعد المحاولة.'), {
+      code: 'LOGOUT_FAILED', cause,
+    });
+  }
+  clearSensitiveDrafts(userId);
+  const latestId = readJson(SESSION_KEY, null)?.user?.id;
+  if (!latestId || latestId === userId) clearCachedUser();
+}
+
+function assertCurrentIdentity(expectedUserId) {
+  if (!expectedUserId || getCurrentUser()?.id !== expectedUserId) {
+    throw new Error('SESSION_CHANGED');
   }
 }
 
-// دالة جاهزة لربط شاشة "تغيير رمز الدخول" لاحقًا.
-export async function changePin(currentPin, newPin) {
-  const current = getCurrentUser();
-  if (!current?.phone) throw new Error('NO_SESSION');
-
-  assertPin(currentPin);
-  assertPin(newPin);
-
-  const { error: verifyError } = await supabase.auth.signInWithPassword({
-    email: authEmailForPhone(current.loginPhone || current.phone),
-    password: String(currentPin),
-  });
-  if (verifyError) throw new Error('INVALID_CURRENT_PIN');
-
-  const { error } = await supabase.auth.updateUser({ password: String(newPin) });
-  if (error) throw normalizeAuthError(error);
-  return true;
+async function assertAuthenticatedIdentity(expectedUserId) {
+  assertCurrentIdentity(expectedUserId);
+  const result = await supabase.auth.getSession();
+  if (result.error) throw result.error;
+  if (result.data?.session?.user?.id !== expectedUserId) throw new Error('SESSION_CHANGED');
+  assertCurrentIdentity(expectedUserId);
+  return result.data.session;
 }
 
-// Persist all profile sections atomically; never announce success before the database commits.
-export async function updateCurrentUser(changes) {
-  const current=getCurrentUser();if(!current)throw new Error('NO_SESSION');
-  const {error}=await supabase.rpc('tibyan_update_profile',{p_changes:changes});
-  if(error)throw error;
-  const session=await supabase.auth.getSession();
-  if(session.error)throw session.error;
-  if(session.data?.session?.user?.id!==current.id)throw new Error('SESSION_CHANGED');
-  return cacheAuthenticatedUser(await loadPortalProfile(session.data.session.user));
+// Verify in a separate, memory-only auth client so unlocking does not replace
+// the app session or emit a sign-in event that remounts the protected workspace.
+async function withVerifiedCurrentUser(pinValue, expectedUserId, operation) {
+  const current = getCurrentUser();
+  const userId = expectedUserId || current?.id;
+  assertCurrentIdentity(userId);
+  const pin = normalizeDigits(pinValue).trim();
+  assertPin(pin);
+  await assertAuthenticatedIdentity(userId);
+  const verifier = createClient(
+    import.meta.env.VITE_SUPABASE_URL,
+    import.meta.env.VITE_SUPABASE_ANON_KEY,
+    { auth: {
+      persistSession: false, autoRefreshToken: false, detectSessionInUrl: false,
+      storageKey: `tibyan-pin-verification-${globalThis.crypto.randomUUID()}`,
+    } },
+  );
+  try {
+    const { data, error } = await verifier.auth.signInWithPassword({
+      email: authEmailForPhone(current.loginPhone || current.phone), password: pin,
+    });
+    if (error) {
+      const normalized = normalizeAuthError(error);
+      if (normalized?.message === 'INVALID_CREDENTIALS') throw new Error('INVALID_CURRENT_PIN');
+      throw normalized;
+    }
+    if (data?.user?.id !== userId || !data?.session) throw new Error('INVALID_CURRENT_PIN');
+    await assertAuthenticatedIdentity(userId);
+    const result = operation ? await operation(verifier) : true;
+    await assertAuthenticatedIdentity(userId);
+    return result;
+  } finally {
+    // Revoke only this temporary verification session, never the app session.
+    try { await verifier.auth.signOut({ scope: 'local' }); } catch {}
+  }
+}
+
+export async function verifyCurrentUserPin(pin, expectedUserId = null) {
+  return withVerifiedCurrentUser(pin, expectedUserId);
+}
+
+export async function changePin(currentPin, newPin) {
+  const current = getCurrentUser();
+  if (!current?.loginPhone && !current?.phone) throw new Error('NO_SESSION');
+  const normalizedPin = normalizeDigits(newPin).trim();
+  assertPin(normalizedPin);
+  return withVerifiedCurrentUser(currentPin, current.id, async (verifier) => {
+    const { error } = await verifier.auth.updateUser({ password: normalizedPin });
+    if (error) throw normalizeAuthError(error);
+    return true;
+  });
+}
+
+// Bind delayed profile/image saves to the account that initiated the action.
+export async function updateCurrentUser(changes, expectedUserId = null) {
+  const current = getCurrentUser();
+  if (!current) throw new Error('NO_SESSION');
+  const userId = expectedUserId || current.id;
+  await assertAuthenticatedIdentity(userId);
+  const { error } = await supabase.rpc('tibyan_update_profile', { p_changes: changes });
+  if (error) throw error;
+  const session = await assertAuthenticatedIdentity(userId);
+  const user = await loadPortalProfile(session.user);
+  await assertAuthenticatedIdentity(userId);
+  return cacheAuthenticatedUser(user);
 }
 
 export function migrateLegacyAccount() {

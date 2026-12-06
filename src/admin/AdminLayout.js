@@ -164,8 +164,12 @@ export default function AdminLayout() {
   if (!adminRoles.has(user.role)) return <Navigate to="/admin" replace />;
 
   async function signOut() {
-    await logout();
-    navigate('/admin', { replace: true });
+    try {
+      await logout();
+      navigate('/admin', { replace: true });
+    } catch (failure) {
+      setError(failure?.message || 'تعذر تسجيل الخروج. أعد المحاولة.');
+    }
   }
 
   return (

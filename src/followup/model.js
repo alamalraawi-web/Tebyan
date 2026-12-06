@@ -1,5 +1,5 @@
 // Shared route/status definitions. No patient records or demonstration data.
-export const SERVICES = {
+export const SERVICES = Object.freeze(Object.assign(Object.create(null), {
   order: { label: 'طلبات الصيدلية', table: 'pharmacy_orders', owner: 'customer_user_id', code: 'order_number' },
   consultation: { label: 'الاستشارات', table: 'consultations', owner: 'patient_user_id', code: 'consultation_number' },
   appointment: { label: 'المواعيد', table: 'appointments', owner: 'patient_user_id', code: 'booking_number' },
@@ -8,8 +8,8 @@ export const SERVICES = {
   record: { label: 'السجل الصحي', table: 'medical_records', owner: 'patient_user_id', code: 'id' },
   conversation: { label: 'محادثات الصيدلية', table: 'pharmacy_conversations', owner: 'customer_user_id', code: 'conversation_number' },
   prescription: { label: 'الوصفات', table: 'prescriptions', owner: 'customer_user_id', code: 'prescription_number' },
-};
-export const STATUS = {
+}));
+export const STATUS = Object.freeze(Object.assign(Object.create(null), {
   new: 'جديد', draft: 'مسودة', pending: 'بانتظار المراجعة', waiting: 'بانتظار ردك',
   confirmed: 'مؤكد', in_progress: 'قيد المتابعة', active: 'قيد المتابعة', preparing: 'قيد التجهيز',
   ready: 'جاهز للاستلام', delivering: 'قيد التوصيل', out_for_delivery: 'قيد التوصيل',
@@ -19,12 +19,12 @@ export const STATUS = {
   ordered: 'تم إرسال طلب الشراء', open: 'مفتوح', closed: 'مغلق', submitted: 'تم الإرسال',
   available: 'متوفر', unavailable: 'غير متوفر', out: 'نفد المخزون', low: 'كمية منخفضة', expired: 'منتهي الصلاحية',
   unpaid: 'غير مدفوع', paid: 'مدفوع', failed: 'تعذر الإكمال',
-};
+}));
 export function statusLabel(value) { return STATUS[value] || value || 'مسجل'; }
 export function isUuid(value) { return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || '')); }
 export function followupHref(kind, id) { return SERVICES[kind] && isUuid(id) ? `/main/follow-up/${kind}/${id}` : '/main/follow-up'; }
 export function safeHref(value, fallback = '/main/follow-up') {
-  if (typeof value !== 'string' || !/^\/(main|doctor|pharmacy|home)(\/|\?|$)/.test(value) || /[\\\u0000-\u001f]/.test(value)) return fallback;
+  if (typeof value !== 'string' || !/^\/(main|doctor|pharmacy|home|clinic|laboratory|admin)(\/|\?|#|$)/.test(value) || /[\\\u0000-\u001f]/.test(value)) return fallback;
   return value;
 }
 export function dateLabel(value) {

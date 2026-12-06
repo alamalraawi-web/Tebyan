@@ -1,3 +1,5 @@
+import useAutoRefresh from '../followup/useAutoRefresh.js';
+import { businessDate } from '../lib/businessDate.js';
 import { announceRefresh, mutationFailed } from '../followup/model.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentUser } from '../auth/authStore.js';
@@ -39,6 +41,7 @@ function mapOrder(row, items = [], prescription = null, timeline = []) {
     priority: row.priority,
     customer: {
       id: row.customer_user_id || row.id,
+      accountId:row.customer_user_id||null,
       name: row.customer_name,
       phone: row.customer_phone || '',
       age: row.customer_age,
@@ -81,6 +84,7 @@ function mapOrder(row, items = [], prescription = null, timeline = []) {
 function mapInventory(row) {
   return {
     id: row.id,
+    _dbValues: Object.fromEntries(Object.keys(inventoryPayload({})).map(key=>[key,row[key]??null])),
     medicineId: row.medicine_id,
     name: row.name,
     scientificName: row.scientific_name || '',
@@ -221,8 +225,7 @@ export async function fetchPharmacyData() {
   }
   const pMsgs = pharmacyMessages.reduce((map, row) => ((map[row.conversation_id] ||= []).push(row), map), {});
 
-  const from = new Date(); from.setDate(from.getDate() - 6);
-  const report = await supabase.rpc('get_pharmacy_daily_report', { p_pharmacy_id: pharmacyId, p_from: from.toISOString().slice(0, 10), p_to: new Date().toISOString().slice(0, 10) });
+  const report = await supabase.rpc('get_pharmacy_daily_report', { p_pharmacy_id: pharmacyId, p_from:businessDate(Date.now()-6*86400000),p_to:businessDate() });
   const reportSeries = report.error ? [] : (report.data || []).map((row) => ({ day: new Date(`${row.report_date}T12:00:00`).toLocaleDateString('ar-SA', { weekday: 'short' }), orders: Number(row.orders || 0), sales: Number(row.sales || 0), date: row.report_date }));
 
   return {
@@ -240,28 +243,101 @@ export async function fetchPharmacyData() {
   };
 }
 
-async function persistSettings(data, next) {
-  const pharmacyId = data.pharmacyId;
-  const pharmacyPayload = {
+function settingsPayload(next) {
+  return {
     name: next.pharmacyName, address: next.pharmacyAddress || null, phone: next.pharmacyPhone || null, license_number: next.licenseNumber || null,
     is_open: next.open, always_open: next.alwaysOpen, opening_time: next.openingTime, closing_time: next.closingTime,
     delivery_enabled: next.deliveryEnabled, pickup_enabled: next.pickupEnabled, delivery_fee: Number(next.deliveryFee || 0), min_order: Number(next.minOrder || 0), preparation_minutes: Number(next.preparationMinutes || 25),
     payment_cash: next.paymentCash, payment_card: next.paymentCard, payment_wallet: next.paymentWallet, payment_transfer: next.paymentTransfer,
   };
-  const a = await supabase.from('pharmacies').update(pharmacyPayload).eq('id', pharmacyId); if (a.error) throw a.error;
+}
+async function persistSettings(data, next) {
+  const pharmacyPayload = settingsPayload(next), previous = settingsPayload(data.settings);
+  const changes = Object.fromEntries(Object.entries(pharmacyPayload).filter(([key, value]) => value !== previous[key]));
+  if (!Object.keys(changes).length) return;
+  const a = await supabase.from('pharmacies').update(changes).eq('id', data.pharmacyId); if (a.error) throw a.error;
   // Notification delivery preferences are per staff account and are stored in tibyan_user_preferences.
   // The legacy pharmacy_settings notification columns are retained but no longer overwritten by an individual employee.
 }
 
+function inventoryPayload(item) {
+  return { medicine_id:item.medicineId||null, name:item.name, scientific_name:item.scientificName||null, concentration:item.concentration||null, form:item.form||null, company:item.company||null, category:item.category||null, barcode:item.barcode||null, prescription_required:Boolean(item.prescription), quantity:Number(item.quantity||0), min_quantity:Number(item.minQuantity||0), purchase_price:Number(item.purchasePrice||0), sale_price:Number(item.salePrice||0), batch_number:item.batch||null, expiry_date:item.expiry||null };
+}
+function matchPreviousValues(query, values) {
+  for (const [field,value] of Object.entries(values)) query = value == null ? query.is(field,null) : query.eq(field,value);
+  return query;
+}
 async function persistInventory(previous, next, pharmacyId) {
-  const oldMap = new Map(previous.map((item) => [item.id, item]));
-  const nextIds = new Set(next.map((item) => item.id));
-  const removed = previous.filter((item) => !nextIds.has(item.id) && /^[0-9a-f-]{36}$/i.test(item.id));
-  if (removed.length) { const r = await supabase.from('pharmacy_inventory').delete().in('id', removed.map((item) => item.id)).eq('pharmacy_id', pharmacyId); if (r.error) throw r.error; }
+  const oldMap = new Map(previous.map(item=>[item.id,item]));
+  const nextIds = new Set(next.map(item=>item.id));
+  const conflict = () => new Error('تغير هذا الصنف منذ تحميله. حدّث المخزون وراجع الكمية قبل إعادة المحاولة.');
+  for (const old of previous.filter(item=>!nextIds.has(item.id))) {
+    let query=supabase.from('pharmacy_inventory').delete().eq('id',old.id).eq('pharmacy_id',pharmacyId);
+    query=matchPreviousValues(query,old._dbValues||inventoryPayload(old));
+    const r=await query.select('id');if(r.error)throw r.error;if(!r.data?.length)throw conflict();
+  }
   for (const item of next) {
-    const payload = { pharmacy_id: pharmacyId, medicine_id: item.medicineId || null, name: item.name, scientific_name: item.scientificName || null, concentration: item.concentration || null, form: item.form || null, company: item.company || null, category: item.category || null, barcode: item.barcode || null, prescription_required: Boolean(item.prescription), quantity: Number(item.quantity || 0), min_quantity: Number(item.minQuantity || 0), purchase_price: Number(item.purchasePrice || 0), sale_price: Number(item.salePrice || 0), batch_number: item.batch || null, expiry_date: item.expiry || null };
-    if (oldMap.has(item.id) && /^[0-9a-f-]{36}$/i.test(item.id)) { const r = await supabase.from('pharmacy_inventory').update(payload).eq('id', item.id).eq('pharmacy_id', pharmacyId); if (r.error) throw r.error; }
-    else if (!oldMap.has(item.id)) { const r = await supabase.from('pharmacy_inventory').insert(payload).select('*').single(); if (r.error) throw r.error; Object.assign(item, mapInventory(r.data)); }
+    const payload=inventoryPayload(item), old=oldMap.get(item.id);
+    if(old) {
+      const prior=inventoryPayload(old), changes={}, expected={};
+      for(const [field,value] of Object.entries(payload))if(!Object.is(value,prior[field])){changes[field]=value;expected[field]=old._dbValues ? old._dbValues[field] : prior[field];}
+      if(!Object.keys(changes).length)continue;
+      let query=supabase.from('pharmacy_inventory').update(changes).eq('id',item.id).eq('pharmacy_id',pharmacyId);
+      query=matchPreviousValues(query,expected);
+      const r=await query.select('*').maybeSingle();if(r.error)throw r.error;if(!r.data)throw conflict();
+      Object.assign(item,mapInventory(r.data));
+    } else {
+      const r=await supabase.from('pharmacy_inventory').insert({...payload,pharmacy_id:pharmacyId}).select('*').single();
+      if(r.error)throw r.error;Object.assign(item,mapInventory(r.data));
+    }
+  }
+}
+
+// Retry the same public order number and resume missing item occurrences.
+// These remain separate requests; true transaction atomicity belongs on the server.
+function manualItemPayload(medicine, orderId) {
+  return {order_id:orderId,medicine_id:medicine.medicineId||null,medicine_name:medicine.name,concentration:medicine.concentration||null,quantity:Number(medicine.quantity||1),unit_price:Number(medicine.price||0),prescription_required:Boolean(medicine.prescription),availability:medicine.availability||'available'};
+}
+function manualItemSignature(row) {
+  return JSON.stringify([row.medicine_id||null,row.medicine_name||'',row.concentration||'',Number(row.quantity||0),Number(row.unit_price||0),Boolean(row.prescription_required),row.availability||'available']);
+}
+async function persistManualOrder(order, pharmacyId) {
+  if(!order.id)throw new Error('تعذر تحديد محاولة الطلب. أعد فتح نموذج الطلب.');
+  const payload={order_number:order.id,pharmacy_id:pharmacyId,customer_name:order.customer?.name||'عميل',customer_phone:order.customer?.phone||null,customer_age:order.customer?.age||null,delivery_address:order.customer?.address||null,allergy_snapshot:order.customer?.allergy||null,chronic_snapshot:order.customer?.chronic||null,status:'new',priority:order.priority||'normal',fulfillment_method:order.fulfillment||'pickup',payment_method:order.payment||'cash',payment_status:'pending',delivery_fee:Number(order.deliveryFee||0),discount:Number(order.discount||0),notes:order.notes||null,courier_name:order.courier||null,eta_minutes:order.eta||null};
+  let started=false;
+  try {
+    const found=await supabase.from('pharmacy_orders').select('*').eq('order_number',order.id).eq('pharmacy_id',pharmacyId).maybeSingle();
+    if(found.error)throw found.error;
+    let row=found.data;
+    if(!row){const r=await supabase.from('pharmacy_orders').insert(payload).select('*').single();if(r.error)throw r.error;row=r.data;}
+    started=true;order.dbId=row.id;
+    if(row.status!=='new')throw new Error('هذا الطلب موجود وقد تغيرت حالته. افتحه من قائمة الطلبات قبل إجراء تعديل آخر.');
+    for(const [field,value] of Object.entries(payload)){
+      if(field==='status')continue;
+      const actual=row[field];
+      const same=typeof value==='number'?Number(actual||0)===value:(actual??null)===(value??null);
+      if(!same)throw new Error('بيانات الطلب المحفوظة لا تطابق هذه المحاولة. افتحه من قائمة الطلبات للتحقق قبل إعادة الحفظ.');
+    }
+    const existing=await supabase.from('pharmacy_order_items').select('*').eq('order_id',row.id);
+    if(existing.error)throw existing.error;
+    const planned=(order.medicines||[]).map(medicine=>manualItemPayload(medicine,row.id));
+    const remaining=new Map(),plannedCounts=new Map();
+    for(const item of planned){const signature=manualItemSignature(item);plannedCounts.set(signature,(plannedCounts.get(signature)||0)+1);}
+    for(const item of existing.data||[]){
+      const signature=manualItemSignature(item),occurrences=(remaining.get(signature)||0)+1;
+      if(occurrences>(plannedCounts.get(signature)||0))throw new Error('تغيرت أصناف هذا الطلب. افتحه من قائمة الطلبات للتحقق من التفاصيل المحفوظة.');
+      remaining.set(signature,occurrences);
+    }
+    for(let index=0;index<planned.length;index++){
+      const item=planned[index],signature=manualItemSignature(item),count=remaining.get(signature)||0;
+      if(count){remaining.set(signature,count-1);continue;}
+      const r=await supabase.from('pharmacy_order_items').insert(item).select('*').single();
+      if(r.error)throw r.error;order.medicines[index].id=r.data.id;
+    }
+    delete order.manualAttempt;
+  }catch(error){
+    if(started)throw new Error(`تم حفظ رقم الطلب ${order.id}، لكن لم تكتمل جميع تفاصيله. أعد محاولة الحفظ لإكمال نفس الطلب دون إنشاء نسخة جديدة. ${error?.message||''}`);
+    throw error;
   }
 }
 
@@ -269,11 +345,8 @@ async function persistOrders(previous, next, pharmacyId) {
   const oldMap = new Map(previous.map((item) => [item.id, item]));
   for (const order of next) {
     const old = oldMap.get(order.id);
-    if (!old) {
-      const payload = { order_number: order.id, pharmacy_id: pharmacyId, customer_name: order.customer?.name || 'عميل', customer_phone: order.customer?.phone || null, customer_age: order.customer?.age || null, delivery_address: order.customer?.address || null, allergy_snapshot: order.customer?.allergy || null, chronic_snapshot: order.customer?.chronic || null, status: order.status || 'new', priority: order.priority || 'normal', fulfillment_method: order.fulfillment || 'pickup', payment_method: order.payment || 'cash', payment_status: order.paymentStatus || 'pending', delivery_fee: Number(order.deliveryFee || 0), discount: Number(order.discount || 0), notes: order.notes || null, courier_name: order.courier || null, eta_minutes: order.eta || null };
-      const inserted = await supabase.from('pharmacy_orders').insert(payload).select('*').single(); if (inserted.error) throw inserted.error;
-      order.dbId = inserted.data.id;
-      for (const medicine of order.medicines || []) { const r = await supabase.from('pharmacy_order_items').insert({ order_id: order.dbId, medicine_id: medicine.medicineId || null, medicine_name: medicine.name, concentration: medicine.concentration || null, quantity: Number(medicine.quantity || 1), unit_price: Number(medicine.price || 0), prescription_required: Boolean(medicine.prescription), availability: medicine.availability || 'available' }); if (r.error) throw r.error; }
+    if (!old || order.manualAttempt) {
+      await persistManualOrder(order,pharmacyId);
       continue;
     }
     if (!old.dbId) continue;
@@ -372,7 +445,9 @@ function mutateSection(section,updater) {
       // Keep genuine server-assigned IDs while the refreshed snapshot is being fetched.
       emitState({data:{...state.data,[section]:next}});
       if(request)await request;
-      await refreshPharmacyData();announceRefresh();
+      await refreshPharmacyData();
+      if(getCurrentUser()?.id!==uid)return false;
+      announceRefresh();
       window.dispatchEvent(new Event('tibyan:notifications-refresh'));
       return true;
     }catch(error){
@@ -389,10 +464,10 @@ export function usePharmacyStore() {
   useEffect(()=>{
     ensureAccount(uid);setView(state);subscribers.add(setView);
     const handle=()=>{if(document.visibilityState!=='hidden'&&!state.saving)void refreshPharmacyData();};
-    handle();['focus','online','pageshow',PHARMACY_REFRESH_EVENT,'tibyan:data-refresh'].forEach(e=>window.addEventListener(e,handle));
-    document.addEventListener('visibilitychange',handle);const timer=setInterval(handle,30000);
-    return()=>{subscribers.delete(setView);clearInterval(timer);['focus','online','pageshow',PHARMACY_REFRESH_EVENT,'tibyan:data-refresh'].forEach(e=>window.removeEventListener(e,handle));document.removeEventListener('visibilitychange',handle);};
+    window.addEventListener(PHARMACY_REFRESH_EVENT,handle);
+    return()=>{subscribers.delete(setView);window.removeEventListener(PHARMACY_REFRESH_EVENT,handle);};
   },[uid]);
+  useAutoRefresh(() => !state.saving ? refreshPharmacyData() : Promise.resolve(), uid);
   const updateSection=useCallback((section,updater)=>mutateSection(section,updater),[]);
   const updateOrder=useCallback((id,updater)=>mutateSection('orders',rows=>rows.map(r=>r.id===id?(typeof updater==='function'?updater(r):{...r,...updater}):r)),[]);
   const updateInventoryItem=useCallback((id,updater)=>mutateSection('inventory',rows=>rows.map(r=>r.id===id?(typeof updater==='function'?updater(r):{...r,...updater}):r)),[]);

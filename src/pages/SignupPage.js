@@ -23,50 +23,12 @@ import {
   User,
   Users,
 } from "lucide-react";
-import { createAccount, restoreSession, roleHome } from "../auth/authStore.js";
+import { createAccount, restoreSession, roleHome, normalizeDigits } from "../auth/authStore.js";
 import TibyanBrandLogo from "../components/TibyanBrandLogo.js";
-import { supabase } from "../lib/supabaseClient.js";
+import ProviderDocumentsPanel from "../facility/ProviderDocumentsPanel.js";
+import { uploadProviderDocument, validateProviderDocument } from "../facility/providerDocuments.js";
 import { isFacilityRole, uploadFacilityDocument } from "../facility/facilityApi.js";
 
-
-async function uploadProviderDocument(userId, file) {
-  if (!userId || !file) return;
-  const extension = file.name.includes(".") ? `.${file.name.split(".").pop()}` : "";
-  const base = file.name.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 60) || "document";
-  const path = `${userId}/${Date.now()}-${base}${extension}`;
-
-  const upload = await supabase.storage
-    .from("medical-documents")
-    .upload(path, file, { upsert: false, contentType: file.type || undefined });
-  if (upload.error) throw upload.error;
-
-  const existing = await supabase
-    .from("provider_documents")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("file_name", file.name)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (existing.error) throw existing.error;
-
-  if (existing.data?.id) {
-    const updated = await supabase
-      .from("provider_documents")
-      .update({ file_path: path, status: "pending_review" })
-      .eq("id", existing.data.id);
-    if (updated.error) throw updated.error;
-  } else {
-    const inserted = await supabase.from("provider_documents").insert({
-      user_id: userId,
-      document_type: "verification",
-      file_path: path,
-      file_name: file.name,
-      status: "pending_review",
-    });
-    if (inserted.error) throw inserted.error;
-  }
-}
 
 const SPECIALTIES = [
   "الطب العام",
@@ -281,6 +243,7 @@ function SignupPage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [documentRetryUser, setDocumentRetryUser] = useState(null);
 
   const [formData, setFormData] = useState({
     email: "",
@@ -307,7 +270,7 @@ function SignupPage() {
     const { name, value } = event.target;
     const nextValue =
       name === "password" || name === "confirmPassword"
-        ? value.replace(/\D/g, "").slice(0, 6)
+        ? normalizeDigits(value).replace(/\D/g, "").slice(0, 6)
         : value;
 
     setFormData((current) => ({
@@ -383,8 +346,12 @@ function SignupPage() {
     if (isFacilityRole(formData.role) && formData.licenseNumber.trim().length < 2) {
       setNotice({type:'error',text:'أدخل رقم الترخيص المهني للمنشأة.'});return;
     }
-    if (isFacilityRole(formData.role) && formData.documentFile && (formData.documentFile.size>5*1024*1024 || !['application/pdf','image/jpeg','image/png'].includes(formData.documentFile.type))) {
-      setNotice({type:'error',text:'المستند يجب أن يكون PDF أو JPG أو PNG بحجم 5 ميغابايت أو أقل.'});return;
+    if (needsDocument && formData.documentFile) {
+      try { validateProviderDocument(formData.documentFile); }
+      catch (error) { setNotice({ type: 'error', text: error.message }); return; }
+    }
+    if (formData.role === 'doctor' && formData.specialty === 'المختبرات الطبية' && (!formData.labName.trim() || !formData.labAddress.trim())) {
+      setNotice({ type: 'error', text: 'أدخل اسم المختبر وعنوانه.' }); return;
     }
     setIsLoading(true);
     try {
@@ -415,8 +382,13 @@ function SignupPage() {
         }
       }
 
-      setNotice({ type: "success", text: `تم إنشاء الحساب بنجاح.${documentWarning} جارٍ فتح صفحتك الرئيسية...` });
-      window.setTimeout(() => navigate(roleHome(user.role), { replace: true }), 450);
+      if (documentWarning) {
+        setDocumentRetryUser(user);
+        setNotice({ type: "success", text: `تم إنشاء الحساب بنجاح.${documentWarning}` });
+      } else {
+        setNotice({ type: "success", text: "تم إنشاء الحساب بنجاح. جارٍ فتح صفحتك الرئيسية..." });
+        window.setTimeout(() => navigate(roleHome(user.role), { replace: true }), 450);
+      }
     } catch (error) {
       setNotice({
         type: "error",
@@ -430,7 +402,7 @@ function SignupPage() {
               : error?.message === "INVALID_PIN"
                 ? "رمز الدخول يجب أن يكون 6 أرقام."
                 : error?.message === "AUTH_CONFIRMATION_REQUIRED"
-                  ? "أوقف خيار Confirm email في إعدادات Supabase ثم أعد المحاولة؛ تبيان لا يحتاج تأكيد بريد."
+                  ? "تعذر إكمال تفعيل الحساب. تواصل مع إدارة تبيان للمساعدة."
                   : error?.message === "RATE_LIMIT"
                     ? "تمت محاولات كثيرة خلال وقت قصير. انتظر قليلًا ثم حاول مرة واحدة."
                     : error?.message || "حدث خطأ أثناء إنشاء الحساب.",
@@ -500,7 +472,12 @@ function SignupPage() {
               </div>
             )}
 
-            <form
+            {documentRetryUser ? <div>
+              {isFacilityRole(documentRetryUser.role)
+                ? <p className="signup-file-hint">يمكنك إرفاق المستند من قسم بيانات المنشأة داخل حسابك.</p>
+                : <ProviderDocumentsPanel userId={documentRetryUser.id} />}
+              <button type="button" className="signup-submit-button" style={{ marginTop: 18, width: '100%' }} onClick={() => navigate(roleHome(documentRetryUser.role), { replace: true })}>المتابعة إلى حسابي <ArrowLeft size={20} /></button>
+            </div> : <form
               onSubmit={handleSubmit}
               className="tibyan-signup-form"
             >
@@ -809,7 +786,7 @@ function SignupPage() {
                   </div>
 
                   {formData.specialty ===
-                    "مختبر (تشخيص مخبري)" && (
+                    "المختبرات الطبية" && (
                     <>
                       <div className="signup-field-group">
                         <label
@@ -995,7 +972,7 @@ function SignupPage() {
                   سجل دخولك
                 </button>
               </p>
-            </form>
+            </form>}
           </section>
 
           <p className="tibyan-signup-footer">

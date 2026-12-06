@@ -19,11 +19,16 @@ function remove(key) {
   try { window.localStorage.removeItem(key); } catch { /* storage unavailable */ }
 }
 function diskMessages(messages) {
-  return messages.filter(m => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string").map(m => ({
-    role: m.role, content: m.content, createdAt: m.createdAt,
-    // Retain attachment labels only; binary files live in the open browser tab, never on disk.
-    ...(m.attachments?.length ? { attachments: m.attachments.map(({ name, mimeType }) => ({ name, mimeType })) } : {}),
-  }));
+  return messages.filter(m => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string").map(m => {
+    const attachments = Array.isArray(m.attachments) ? m.attachments
+      .filter(file => file && typeof file.name === "string" && typeof file.mimeType === "string")
+      .slice(0, 5).map(({ name, mimeType }) => ({ name, mimeType })) : [];
+    return {
+      role: m.role, content: m.content, createdAt: m.createdAt,
+      // Retain attachment labels only; binary files live in the open browser tab, never on disk.
+      ...(attachments.length ? { attachments } : {}),
+    };
+  });
 }
 function readKey(key) {
   if (!key || typeof window === "undefined") return null;
@@ -32,7 +37,12 @@ function readKey(key) {
   try { raw = window.localStorage.getItem(key); } catch { raw = undefined; }
   let record = null;
   if (saved && (raw === saved.raw || (saved.memoryOnly && !raw) || raw === undefined)) record = saved.record;
-  else if (raw) { try { record = JSON.parse(raw); } catch { /* invalid storage */ } }
+  else if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (valid(parsed)) record = { ...parsed, messages: diskMessages(parsed.messages) };
+    } catch { /* Invalid storage cannot break the chat interface. */ }
+  }
   if (!valid(record)) { if (raw || saved) remove(key); return null; }
   if (!saved || record !== saved.record) cache.set(key, { record, raw });
   return record;

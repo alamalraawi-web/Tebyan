@@ -34,6 +34,9 @@ export const DEFAULT_USER_PREFERENCES = Object.freeze({
 const SUPPORTED_LANGUAGES = new Set(["ar", "en", "fr", "es", "de", "tr", "zh"]);
 const SUPPORTED_THEMES = new Set(["light", "dark", "system"]);
 const ADMIN_REFRESH_OPTIONS = new Set([0, 30, 60, 300]);
+const preferenceRevisions = new Map();
+const preferenceRevision = userId => preferenceRevisions.get(userId) || 0;
+function markPreferenceChange(userId) { const next = preferenceRevision(userId) + 1; preferenceRevisions.set(userId, next); return next; }
 
 const LEGACY_FIELD_ALIASES = {
   notificationsEnabled: "notifications_enabled",
@@ -76,6 +79,33 @@ function normalizeRefreshSeconds(value) {
     : DEFAULT_USER_PREFERENCES.adminRefreshSeconds;
 }
 
+function normalizeBoolean(value, fallback) {
+  if (typeof value === "boolean") return value;
+  if (value === 1 || value === "1" || (typeof value === "string" && value.trim().toLowerCase() === "true")) return true;
+  if (value === 0 || value === "0" || (typeof value === "string" && value.trim().toLowerCase() === "false")) return false;
+  return fallback;
+}
+
+export function getUserPreferencesErrorMessage(error) {
+  const code = String(error?.code || error?.message || "");
+  const detail = String(error?.message || "").toLowerCase();
+  if (code === "SESSION_CHANGED" || code === "NO_SESSION") return "تغيّرت جلسة الحساب. أعد فتح الإعدادات بعد تسجيل الدخول.";
+  if (["PGRST202", "PGRST205", "42P01", "42883"].includes(code) || /could not find.*(function|table)|does not exist/.test(detail)) {
+    return "خدمة إعدادات الحساب غير مهيأة حاليًا. تعذّر حفظ التغييرات؛ حاول لاحقًا أو تواصل مع إدارة تبيان.";
+  }
+  if (["42501", "PGRST301", "PGRST302"].includes(code) || /permission denied|row-level security/.test(detail)) {
+    return "لم يسمح الحساب بإتمام تحديث الإعدادات. أعد تسجيل الدخول ثم حاول مجددًا.";
+  }
+  return "تعذر حفظ إعدادات الحساب. تحقق من الاتصال ثم أعد المحاولة؛ ما زالت اختياراتك ظاهرة هنا.";
+}
+
+async function requirePreferencesIdentity(userId) {
+  if (!userId || getCurrentUser()?.id !== userId) throw new Error("SESSION_CHANGED");
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  if (getCurrentUser()?.id !== userId || data?.session?.user?.id !== userId) throw new Error("SESSION_CHANGED");
+}
+
 export function normalizeUserPreferences(input = {}) {
   const row = isObject(input) ? input : {};
   const raw = isObject(row.preferences) ? row.preferences : row;
@@ -92,31 +122,31 @@ export function normalizeUserPreferences(input = {}) {
     }
   }
 
-  normalized.notificationsEnabled = Boolean(normalized.notificationsEnabled);
-  normalized.appointmentReminders = Boolean(normalized.appointmentReminders);
-  normalized.reportNotifications = Boolean(normalized.reportNotifications);
-  normalized.pharmacyNotifications = Boolean(normalized.pharmacyNotifications);
-  normalized.lockOnBackground = Boolean(normalized.lockOnBackground);
-  normalized.hideSensitivePreview = Boolean(normalized.hideSensitivePreview);
-  normalized.largeText = Boolean(normalized.largeText);
-  normalized.highContrast = Boolean(normalized.highContrast);
-  normalized.reducedMotion = Boolean(normalized.reducedMotion);
-  normalized.dataSaver = Boolean(normalized.dataSaver);
-  normalized.autoSync = Boolean(normalized.autoSync);
-  normalized.adminCompact = Boolean(normalized.adminCompact);
-  normalized.adminMotion = normalized.adminMotion !== false;
+  normalized.notificationsEnabled = normalizeBoolean(normalized.notificationsEnabled, DEFAULT_USER_PREFERENCES.notificationsEnabled);
+  normalized.appointmentReminders = normalizeBoolean(normalized.appointmentReminders, DEFAULT_USER_PREFERENCES.appointmentReminders);
+  normalized.reportNotifications = normalizeBoolean(normalized.reportNotifications, DEFAULT_USER_PREFERENCES.reportNotifications);
+  normalized.pharmacyNotifications = normalizeBoolean(normalized.pharmacyNotifications, DEFAULT_USER_PREFERENCES.pharmacyNotifications);
+  normalized.lockOnBackground = normalizeBoolean(normalized.lockOnBackground, DEFAULT_USER_PREFERENCES.lockOnBackground);
+  normalized.hideSensitivePreview = normalizeBoolean(normalized.hideSensitivePreview, DEFAULT_USER_PREFERENCES.hideSensitivePreview);
+  normalized.largeText = normalizeBoolean(normalized.largeText, DEFAULT_USER_PREFERENCES.largeText);
+  normalized.highContrast = normalizeBoolean(normalized.highContrast, DEFAULT_USER_PREFERENCES.highContrast);
+  normalized.reducedMotion = normalizeBoolean(normalized.reducedMotion, DEFAULT_USER_PREFERENCES.reducedMotion);
+  normalized.dataSaver = normalizeBoolean(normalized.dataSaver, DEFAULT_USER_PREFERENCES.dataSaver);
+  normalized.autoSync = normalizeBoolean(normalized.autoSync, DEFAULT_USER_PREFERENCES.autoSync);
+  normalized.adminCompact = normalizeBoolean(normalized.adminCompact, DEFAULT_USER_PREFERENCES.adminCompact);
+  normalized.adminMotion = normalizeBoolean(normalized.adminMotion, DEFAULT_USER_PREFERENCES.adminMotion);
   normalized.adminRefreshSeconds = normalizeRefreshSeconds(normalized.adminRefreshSeconds);
-  normalized.pharmacyNotifyOrders = Boolean(normalized.pharmacyNotifyOrders);
-  normalized.pharmacyNotifyMessages = Boolean(normalized.pharmacyNotifyMessages);
-  normalized.pharmacyNotifyStock = Boolean(normalized.pharmacyNotifyStock);
-  normalized.pharmacyNotifyExpiry = Boolean(normalized.pharmacyNotifyExpiry);
-  normalized.pharmacyQuietHours = Boolean(normalized.pharmacyQuietHours);
-  const normalizeTime = (value, fallback) => /^([01]\d|2[0-3]):[0-5]\d/.test(String(value || ""))
+  normalized.pharmacyNotifyOrders = normalizeBoolean(normalized.pharmacyNotifyOrders, DEFAULT_USER_PREFERENCES.pharmacyNotifyOrders);
+  normalized.pharmacyNotifyMessages = normalizeBoolean(normalized.pharmacyNotifyMessages, DEFAULT_USER_PREFERENCES.pharmacyNotifyMessages);
+  normalized.pharmacyNotifyStock = normalizeBoolean(normalized.pharmacyNotifyStock, DEFAULT_USER_PREFERENCES.pharmacyNotifyStock);
+  normalized.pharmacyNotifyExpiry = normalizeBoolean(normalized.pharmacyNotifyExpiry, DEFAULT_USER_PREFERENCES.pharmacyNotifyExpiry);
+  normalized.pharmacyQuietHours = normalizeBoolean(normalized.pharmacyQuietHours, DEFAULT_USER_PREFERENCES.pharmacyQuietHours);
+  const normalizeTime = (value, fallback) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || ""))
     ? String(value).slice(0, 5)
     : fallback;
   normalized.pharmacyQuietFrom = normalizeTime(normalized.pharmacyQuietFrom, "00:00");
   normalized.pharmacyQuietTo = normalizeTime(normalized.pharmacyQuietTo, "07:00");
-  normalized.pharmacyNotificationPrefsInitialized = Boolean(normalized.pharmacyNotificationPrefsInitialized);
+  normalized.pharmacyNotificationPrefsInitialized = normalizeBoolean(normalized.pharmacyNotificationPrefsInitialized, DEFAULT_USER_PREFERENCES.pharmacyNotificationPrefsInitialized);
 
   return normalized;
 }
@@ -152,12 +182,13 @@ export function readCachedUserPreferences(userId = getCurrentUser()?.id) {
   return readLegacyUserSettings(userId) || { ...DEFAULT_USER_PREFERENCES };
 }
 
-export function cacheUserPreferences(userId, value, { dispatch = false } = {}) {
+export function cacheUserPreferences(userId, value, { dispatch = false, source = "local" } = {}) {
   if (!userId || typeof window === "undefined" || getCurrentUser()?.id !== userId) {
     return false;
   }
 
   const normalized = normalizeUserPreferences(value);
+  if (source !== "remote") markPreferenceChange(userId);
   try {
     window.localStorage.setItem(
       getUserPreferencesCacheKey(userId),
@@ -184,12 +215,26 @@ function toPreferencePatch(value) {
   return patch;
 }
 
-function rowToPreferences(row) {
-  return normalizeUserPreferences({
-    ...(isObject(row?.preferences) ? row.preferences : {}),
-    language: row?.language,
-    theme: row?.theme,
-  });
+function preferenceResultRow(result) {
+  let row = Array.isArray(result) && result.length === 1 ? result[0] : result;
+  if (isObject(row) && (isObject(row.data) || (Array.isArray(row.data) && row.data.length === 1)) && !isObject(row.preferences) && !Object.prototype.hasOwnProperty.call(row, "language") && !Object.prototype.hasOwnProperty.call(row, "theme")) row = row.data;
+  if (Array.isArray(row) && row.length === 1) row = row[0];
+  if (!isObject(row)) return null;
+  if (isObject(row.preferences) || Object.keys(DEFAULT_USER_PREFERENCES).some(key => Object.prototype.hasOwnProperty.call(row, key))) return row;
+  return null;
+}
+
+function rowToPreferences(row, fallback = DEFAULT_USER_PREFERENCES) {
+  const nested = isObject(row?.preferences) ? row.preferences : {};
+  const next = { ...fallback, ...nested };
+  // Accept both the existing row contract and flat preference results; ignore envelope metadata.
+  for (const key of Object.keys(DEFAULT_USER_PREFERENCES)) {
+    if (row?.[key] !== undefined && row[key] !== null) next[key] = row[key];
+  }
+  for (const [key, legacyKey] of Object.entries(LEGACY_FIELD_ALIASES)) {
+    if (nested[key] === undefined && nested[legacyKey] !== undefined) next[key] = nested[legacyKey];
+  }
+  return normalizeUserPreferences(next);
 }
 
 export async function loadCurrentUserPreferences({ throwOnError = false } = {}) {
@@ -197,7 +242,9 @@ export async function loadCurrentUserPreferences({ throwOnError = false } = {}) 
   if (!user?.id) return { ...DEFAULT_USER_PREFERENCES };
 
   const cached = readCachedUserPreferences(user.id);
+  const revision = preferenceRevision(user.id);
   try {
+    await requirePreferencesIdentity(user.id);
     const { data, error } = await supabase
       .from("tibyan_user_preferences")
       .select("user_id, language, theme, preferences, updated_at")
@@ -206,26 +253,27 @@ export async function loadCurrentUserPreferences({ throwOnError = false } = {}) 
 
     if (error) throw error;
 
-    if (getCurrentUser()?.id !== user.id) {
-      throw new Error("SESSION_CHANGED");
-    }
+    await requirePreferencesIdentity(user.id);
+    if (preferenceRevision(user.id) !== revision) return readCachedUserPreferences(user.id);
 
     if (data) {
-      return cacheUserPreferences(user.id, rowToPreferences(data), { dispatch: true }) || cached;
+      return cacheUserPreferences(user.id, rowToPreferences(data, cached), { dispatch: true, source: "remote" }) || cached;
     }
 
     const legacy = readLegacyUserSettings(user.id);
     if (legacy) {
       try {
-        return await saveCurrentUserPreferences(legacy);
+        return await saveCurrentUserPreferences(legacy, user.id);
       } catch (migrationError) {
-        console.warn("تعذر ترحيل إعدادات الحساب القديمة إلى Supabase:", migrationError);
+        if (getCurrentUser()?.id !== user.id || migrationError?.message === "SESSION_CHANGED") throw new Error("SESSION_CHANGED");
+        if (throwOnError) throw migrationError;
         return legacy;
       }
     }
 
     return cached;
   } catch (error) {
+    if (getCurrentUser()?.id !== user.id || error?.message === "SESSION_CHANGED") throw new Error("SESSION_CHANGED");
     if (throwOnError) throw error;
     if (typeof window !== "undefined") {
       window.dispatchEvent(
@@ -238,9 +286,12 @@ export async function loadCurrentUserPreferences({ throwOnError = false } = {}) 
   }
 }
 
-export async function saveCurrentUserPreferences(value) {
+export async function saveCurrentUserPreferences(value, expectedUserId = null) {
   const user = getCurrentUser();
   if (!user?.id) throw new Error("NO_SESSION");
+  if (expectedUserId && user.id !== expectedUserId) throw new Error("SESSION_CHANGED");
+  const revision = markPreferenceChange(user.id);
+  await requirePreferencesIdentity(user.id);
 
   const normalized = normalizeUserPreferences(value);
   const { data, error } = await supabase.rpc("tibyan_update_my_preferences", {
@@ -250,17 +301,22 @@ export async function saveCurrentUserPreferences(value) {
   });
 
   if (error) throw error;
-  if (getCurrentUser()?.id !== user.id) throw new Error("SESSION_CHANGED");
+  await requirePreferencesIdentity(user.id);
 
-  const saved = isObject(data) ? rowToPreferences(data) : normalized;
-  const cached = cacheUserPreferences(user.id, saved, { dispatch: true });
+  const row = preferenceResultRow(data);
+  const saved = row ? rowToPreferences(row, normalized) : normalized;
+  if (preferenceRevision(user.id) !== revision) return readCachedUserPreferences(user.id);
+  const cached = cacheUserPreferences(user.id, saved, { dispatch: true, source: "remote" });
   return cached || saved;
 }
 
-export async function patchCurrentUserPreferences(patch) {
+export async function patchCurrentUserPreferences(patch, expectedUserId = null) {
   const user = getCurrentUser();
   if (!user?.id) throw new Error("NO_SESSION");
-  if (!isObject(patch) || !Object.keys(patch).length) {
+  if (expectedUserId && user.id !== expectedUserId) throw new Error("SESSION_CHANGED");
+  const revision = markPreferenceChange(user.id);
+  await requirePreferencesIdentity(user.id);
+  if (!isObject(patch) || !Object.keys(patch).length || Object.keys(patch).some(key => !Object.prototype.hasOwnProperty.call(DEFAULT_USER_PREFERENCES, key))) {
     throw new Error("INVALID_PREFERENCES_PATCH");
   }
 
@@ -274,6 +330,7 @@ export async function patchCurrentUserPreferences(patch) {
   }
   if (Object.keys(patch).some((key) => key.startsWith("pharmacyNotify") || key.startsWith("pharmacyQuiet"))) {
     preferencePatch.pharmacyNotificationPrefsInitialized = true;
+    merged.pharmacyNotificationPrefsInitialized = true;
   }
 
   const { data, error } = await supabase.rpc("tibyan_update_my_preferences", {
@@ -283,8 +340,10 @@ export async function patchCurrentUserPreferences(patch) {
   });
 
   if (error) throw error;
-  if (getCurrentUser()?.id !== user.id) throw new Error("SESSION_CHANGED");
+  await requirePreferencesIdentity(user.id);
 
-  const saved = isObject(data) ? rowToPreferences(data) : merged;
-  return cacheUserPreferences(user.id, saved, { dispatch: true }) || saved;
+  const row = preferenceResultRow(data);
+  const saved = row ? rowToPreferences(row, merged) : merged;
+  if (preferenceRevision(user.id) !== revision) return readCachedUserPreferences(user.id);
+  return cacheUserPreferences(user.id, saved, { dispatch: true, source: "remote" }) || saved;
 }

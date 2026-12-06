@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabaseClient.js';
+import { businessDate } from '../lib/businessDate.js';
 import { getCurrentUser } from '../auth/authStore.js';
 
 // Only existing operational fields belong here. Medical content, ownership,
@@ -207,8 +208,7 @@ function normalizedValue(field, input) {
     const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;
     if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw managementError('ADMIN_VALIDATION', `أدخل تاريخًا صحيحًا لحقل «${field.label}».`);
     if (field.key === 'birth_date') {
-      const today = new Date();
-      const currentDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      const currentDate = businessDate();
       if (value > currentDate) throw managementError('ADMIN_VALIDATION', 'أدخل تاريخ ميلاد صحيحًا لا يقع في المستقبل.');
     }
     return value;

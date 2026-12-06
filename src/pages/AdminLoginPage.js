@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, LockKeyhole, Phone, ShieldCheck, Sparkles, AlertCircle, Loader2 } from "lucide-react";
-import { login, logout, restoreSession } from "../auth/authStore.js";
+import { login, logout, restoreSession, normalizeDigits } from "../auth/authStore.js";
 import TibyanBrandLogo from "../components/TibyanBrandLogo.js";
 
 const ADMIN_ROLES = new Set(["admin", "super_admin"]);
@@ -63,7 +63,7 @@ export default function AdminLoginPage() {
     <main dir="rtl" style={styles.page}>
       <div style={styles.glowOne} />
       <div style={styles.glowTwo} />
-      <section style={styles.card}>
+      <section className="admin-login-card" style={styles.card}>
         <div style={styles.logo}><TibyanBrandLogo /></div>
         <div style={styles.brand}>تبيان</div>
         <div style={styles.tag}><Sparkles size={14} /> النظام الصحي الذكي المتكامل</div>
@@ -72,15 +72,15 @@ export default function AdminLoginPage() {
         <p style={styles.description}>هذه بوابة مستقلة وآمنة للوصول إلى لوحة إدارة تبيان.</p>
         {notice && <div role="alert" style={styles.notice}><AlertCircle size={18} />{notice}</div>}
         <form onSubmit={handleSubmit} style={styles.form}>
-          <label style={styles.label}>رقم الجوال</label>
+          <label htmlFor="admin-login-phone" style={styles.label}>رقم الجوال</label>
           <div style={styles.field}>
             <Phone size={19} color="#6d879d" />
-            <input style={styles.input} type="tel" dir="ltr" inputMode="tel" autoComplete="username" placeholder="05xxxxxxxx" value={phone} onChange={(e) => setPhone(e.target.value)} disabled={busy || checking} required />
+            <input id="admin-login-phone" className="admin-login-input" style={styles.input} type="tel" dir="ltr" inputMode="tel" autoComplete="username" placeholder="05xxxxxxxx" value={phone} onChange={(e) => setPhone(e.target.value)} disabled={busy || checking} required />
           </div>
-          <label style={styles.label}>رمز دخول الإدارة</label>
+          <label htmlFor="admin-login-pin" style={styles.label}>رمز دخول الإدارة</label>
           <div style={styles.field}>
             <LockKeyhole size={19} color="#6d879d" />
-            <input style={styles.input} type="password" dir="ltr" inputMode="numeric" autoComplete="current-password" maxLength={6} placeholder="••••••" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))} disabled={busy || checking} required />
+            <input id="admin-login-pin" className="admin-login-input" style={styles.input} type="password" dir="ltr" inputMode="numeric" autoComplete="current-password" maxLength={6} placeholder="••••••" value={pin} onChange={(e) => setPin(normalizeDigits(e.target.value).replace(/\D/g, "").slice(0, 6))} disabled={busy || checking} required />
           </div>
           <button type="submit" disabled={busy || checking} style={{...styles.submit, opacity: busy || checking ? .7 : 1}}>
             {busy || checking ? <Loader2 size={19} style={{animation:"adminLoginSpin 1s linear infinite"}} /> : <>دخول لوحة التحكم <ArrowLeft size={19} /></>}
@@ -90,7 +90,7 @@ export default function AdminLoginPage() {
       </section>
       <style>{`
         @keyframes adminLoginSpin { to { transform: rotate(360deg); } }
-        .admin-login-input:focus { outline: none; }
+        .admin-login-input:focus-visible { outline: 3px solid #61bbef !important; outline-offset: 3px; border-radius: 5px; }
         @media (max-width: 480px) { .admin-login-card { padding: 28px 22px !important; } }
       `}</style>
     </main>

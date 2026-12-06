@@ -1,3 +1,4 @@
+import ProviderDocumentsPanel from '../../facility/ProviderDocumentsPanel.js';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import {
@@ -21,9 +22,9 @@ import {
   UserRound,
   Wallet,
 } from 'lucide-react';
-import { changePin, logout, updateCurrentUser } from '../../auth/authStore.js';
+import { changePin, getCurrentUser, logout, normalizeDigits, updateCurrentUser } from '../../auth/authStore.js';
 import { usePharmacyStore } from '../../pharmacy/pharmacyStore.js';
-import { loadCurrentUserPreferences, patchCurrentUserPreferences, readCachedUserPreferences } from '../../lib/userPreferences.js';
+import { getUserPreferencesErrorMessage, loadCurrentUserPreferences, patchCurrentUserPreferences, readCachedUserPreferences } from '../../lib/userPreferences.js';
 
 const tabs = [
   ['profile', 'بيانات الصيدلية', Store],
@@ -35,9 +36,9 @@ const tabs = [
   ['security', 'الحساب والأمان', ShieldCheck],
 ];
 
-function Toggle({ checked, onChange, label }) {
+function Toggle({ checked, onChange, label, disabled }) {
   return (
-    <button type="button" className={`pharmacy-settings-toggle ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)} aria-pressed={checked} aria-label={label}>
+    <button type="button" className={`pharmacy-settings-toggle ${checked ? 'on' : ''}`} disabled={disabled} onClick={() => onChange(!checked)} aria-pressed={checked} aria-label={label}>
       <i />
     </button>
   );
@@ -56,97 +57,151 @@ export default function PharmacySettings() {
   const [preferenceSaving, setPreferenceSaving] = useState(false);
   const [preferenceError, setPreferenceError] = useState('');
 
-  const dirtyRef=useRef(false),saveRef=useRef(false);
-  const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
-  useEffect(() => {if(!dirtyRef.current)setDraft(data.settings);}, [data.settings]);
+  const dirtyFieldsRef = useRef(new Map()), draftVersionRef = useRef(0), draftRef = useRef(draft);
+  const saveRef = useRef(false), preferenceRef = useRef(false), securityRef = useRef(false), scopeRef = useRef(0);
+  const [saving, setSaving] = useState(false), [saveError, setSaveError] = useState('');
+  const [securitySaving, setSecuritySaving] = useState(false);
+  const isCurrent = (uid, scope) => scopeRef.current === scope && getCurrentUser()?.id === uid;
+  useEffect(() => {
+    const next = { ...data.settings };
+    for (const [key, entry] of dirtyFieldsRef.current) next[key] = entry.value;
+    draftRef.current = next; setDraft(next);
+  }, [data.settings]);
 
   useEffect(() => {
-    let active = true;
+    const uid = user.id, scope = ++scopeRef.current;
+    let active = true, request = 0;
+    dirtyFieldsRef.current.clear(); draftVersionRef.current = 0;
+    saveRef.current = false; preferenceRef.current = false; securityRef.current = false;
+    setSaving(false); setSaved(false); setPreferenceSaving(false); setSecuritySaving(false);
+    setSaveError(''); setPreferenceError(''); setSecurityNotice(null);
+    setSecurity({ current: '', next: '', confirm: '' });
+    draftRef.current = data.settings; setDraft(data.settings);
+    const valid = () => active && isCurrent(uid, scope);
     const reload = () => {
-      setAccountPreferences(readCachedUserPreferences());
-      void loadCurrentUserPreferences().then((value) => {
-        if (active) setAccountPreferences(value);
+      if (!valid()) return;
+      const version = ++request;
+      setAccountPreferences(readCachedUserPreferences(uid));
+      void loadCurrentUserPreferences({ throwOnError: true }).then(value => {
+        if (valid() && version === request) setAccountPreferences(value);
+      }).catch(error => {
+        if (valid() && version === request) setPreferenceError(getUserPreferencesErrorMessage(error));
       });
     };
-    const sync = (event) => {
-      if (active) setAccountPreferences(event?.detail || readCachedUserPreferences());
+    const sync = () => {
+      request += 1;
+      if (valid()) setAccountPreferences(readCachedUserPreferences(uid));
     };
     reload();
     window.addEventListener('tibyan:settings-changed', sync);
     window.addEventListener('tibyan:auth-changed', reload);
-    const onStorage = (event) => {
-      if (event.key === 'tebyan-session') reload();
+    const onStorage = event => {
+      if (event.key === 'tebyan-session' || event.key === `tibyan-user-preferences-v2:${uid}`) reload();
     };
     window.addEventListener('storage', onStorage);
     return () => {
-      active = false;
+      active = false; scopeRef.current += 1;
       window.removeEventListener('tibyan:settings-changed', sync);
       window.removeEventListener('tibyan:auth-changed', reload);
       window.removeEventListener('storage', onStorage);
     };
-  }, []);
+  }, [user.id]);
 
   async function updateAccountPreference(key, value) {
-    if (preferenceSaving) return;
-    const previous = accountPreferences;
-    const next = { ...accountPreferences, [key]: value };
-    setAccountPreferences(next);
-    setPreferenceSaving(true);
-    setPreferenceError('');
+    const uid = user.id, scope = scopeRef.current;
+    if (preferenceRef.current || !isCurrent(uid, scope)) return;
+    preferenceRef.current = true;
+    setAccountPreferences(current => ({ ...current, [key]: value }));
+    setPreferenceSaving(true); setPreferenceError('');
     try {
-      const savedPreferences = await patchCurrentUserPreferences({ [key]: value });
-      setAccountPreferences(savedPreferences);
+      const next = await patchCurrentUserPreferences({ [key]: value }, uid);
+      if (isCurrent(uid, scope)) setAccountPreferences(next);
     } catch (error) {
-      setAccountPreferences(previous);
-      setPreferenceError(error?.message || 'تعذر حفظ تفضيلات الحساب.');
+      if (isCurrent(uid, scope)) {
+        setAccountPreferences(readCachedUserPreferences(uid));
+        setPreferenceError(getUserPreferencesErrorMessage(error));
+      }
     } finally {
-      setPreferenceSaving(false);
+      if (isCurrent(uid, scope)) { preferenceRef.current = false; setPreferenceSaving(false); }
     }
   }
 
   function updateField(key, value) {
-    dirtyRef.current=true;
-    setDraft((current) => ({ ...current, [key]: value }));
-    setSaved(false);
+    dirtyFieldsRef.current.set(key, { value, version: ++draftVersionRef.current });
+    draftRef.current = { ...draftRef.current, [key]: value };
+    setDraft(draftRef.current); setSaved(false);
   }
 
   async function saveSettings(event) {
-    event?.preventDefault?.();if(saveRef.current)return;saveRef.current=true;setSaving(true);setSaved(false);setSaveError('');
-    try{
-      const ok=await updateSection('settings',draft);
-      if(!ok)throw new Error('تعذر حفظ إعدادات الصيدلية.');
-      await updateCurrentUser({labName:draft.pharmacyName,labAddress:draft.pharmacyAddress});
-      dirtyRef.current=false;setSaved(true);
-    }catch(error){setSaveError(error?.message||'تعذر الحفظ.');}
-    finally{saveRef.current=false;setSaving(false);}
+    event?.preventDefault?.();
+    const uid = user.id, scope = scopeRef.current;
+    if (saveRef.current || !isCurrent(uid, scope)) return;
+    const fields = new Map(dirtyFieldsRef.current);
+    const patch = Object.fromEntries([...fields].map(([key, entry]) => [key, entry.value]));
+    const submitted = { ...draftRef.current };
+    if (!String(submitted.pharmacyName || '').trim()) { setSaveError('أدخل اسم الصيدلية قبل الحفظ.'); return; }
+    if (![submitted.deliveryFee, submitted.minOrder].every(value => Number.isFinite(Number(value)) && Number(value) >= 0) || !Number.isInteger(Number(submitted.preparationMinutes)) || Number(submitted.preparationMinutes) < 5) {
+      setSaveError('تأكد من رسوم التوصيل والحد الأدنى للطلب، وأن وقت التجهيز لا يقل عن 5 دقائق.'); return;
+    }
+    if (!submitted.alwaysOpen && ![submitted.openingTime, submitted.closingTime].every(value => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || '')))) {
+      setSaveError('أدخل وقت فتح وإغلاق صالحين.'); return;
+    }
+    if (!fields.size) { setSaved(true); setSaveError(''); return; }
+    saveRef.current = true; setSaving(true); setSaved(false); setSaveError('');
+    let pharmacySaved = false;
+    try {
+      const ok = await updateSection('settings', latest => ({ ...latest, ...patch }));
+      if (!isCurrent(uid, scope)) return;
+      if (!ok) throw new Error('PHARMACY_SAVE_FAILED');
+      pharmacySaved = true;
+      const profilePatch = {};
+      if (fields.has('pharmacyName')) profilePatch.labName = submitted.pharmacyName;
+      if (fields.has('pharmacyAddress')) profilePatch.labAddress = submitted.pharmacyAddress;
+      if (Object.keys(profilePatch).length) await updateCurrentUser(profilePatch, uid);
+      if (!isCurrent(uid, scope)) return;
+      // Retain any field edited again while this snapshot was being saved.
+      for (const [key, entry] of fields) {
+        if (dirtyFieldsRef.current.get(key)?.version === entry.version) dirtyFieldsRef.current.delete(key);
+      }
+      setSaved(dirtyFieldsRef.current.size === 0);
+    } catch (error) {
+      if (isCurrent(uid, scope)) setSaveError(pharmacySaved
+        ? 'تم حفظ إعدادات الصيدلية، وتعذر تحديث اسمها أو عنوانها في حسابك. اضغط حفظ التغييرات لإكمال المزامنة.'
+        : 'تعذر حفظ إعدادات الصيدلية. ما زالت تعديلاتك ظاهرة؛ تحقق من الاتصال ثم أعد المحاولة.');
+    } finally {
+      if (isCurrent(uid, scope)) { saveRef.current = false; setSaving(false); }
+    }
   }
 
   async function updatePassword(event) {
     event.preventDefault();
+    const uid = user.id, scope = scopeRef.current;
+    if (securityRef.current || !isCurrent(uid, scope)) return;
     setSecurityNotice(null);
-
-    if (!/^\d{6}$/.test(security.current) || !/^\d{6}$/.test(security.next)) {
-      setSecurityNotice({ type: 'error', text: 'رمز الدخول يجب أن يكون 6 أرقام.' });
-      return;
+    const current = normalizeDigits(security.current).trim(), next = normalizeDigits(security.next).trim(), confirm = normalizeDigits(security.confirm).trim();
+    if (!/^\d{6}$/.test(current) || !/^\d{6}$/.test(next)) {
+      setSecurityNotice({ type: 'error', text: 'رمز الدخول يجب أن يكون 6 أرقام.' }); return;
     }
-    if (security.next !== security.confirm) {
-      setSecurityNotice({ type: 'error', text: 'تأكيد رمز الدخول غير مطابق.' });
-      return;
-    }
-
+    if (next !== confirm) { setSecurityNotice({ type: 'error', text: 'تأكيد رمز الدخول غير مطابق.' }); return; }
+    securityRef.current = true; setSecuritySaving(true);
+    let changed = false;
     try {
-      await changePin(security.current, security.next);
+      await changePin(current, next);
+      changed = true;
+      if (!isCurrent(uid, scope)) return;
       setSecurity({ current: '', next: '', confirm: '' });
       setSecurityNotice({ type: 'success', text: 'تم تحديث رمز الدخول. سجّل الدخول بالرمز الجديد.' });
       await logout();
-      window.setTimeout(() => navigate('/login', { replace: true }), 350);
+      if (!getCurrentUser()) navigate('/login', { replace: true });
     } catch (error) {
-      setSecurityNotice({
+      if (isCurrent(uid, scope)) setSecurityNotice({
         type: 'error',
-        text: error?.message === 'INVALID_CURRENT_PIN'
-          ? 'رمز الدخول الحالي غير صحيح.'
-          : error?.message || 'تعذر تحديث رمز الدخول حاليًا.',
+        text: changed ? 'تم تغيير رمز الدخول بنجاح، لكن تعذر تسجيل الخروج. الرمز الجديد معتمد؛ أعد محاولة تسجيل الخروج من القائمة.'
+          : error?.message === 'INVALID_CURRENT_PIN' ? 'رمز الدخول الحالي غير صحيح.'
+          : 'تعذر تحديث رمز الدخول حاليًا. تحقق من الاتصال ثم أعد المحاولة.',
       });
+    } finally {
+      if (isCurrent(uid, scope)) { securityRef.current = false; setSecuritySaving(false); }
     }
   }
 
@@ -157,7 +212,7 @@ export default function PharmacySettings() {
           <span className="pharmacy-heading-icon"><Store /></span>
           <div><h1>إعدادات الصيدلية</h1><p>خصص بيانات الصيدلية وساعات العمل والطلبات والإشعارات.</p></div>
         </div>
-        <button type="button" className={`pharmacy-btn ${saved ? 'pharmacy-btn-success' : 'pharmacy-btn-primary'}`} onClick={saveSettings}>
+        <button type="button" disabled={saving || ['notifications', 'appearance', 'security'].includes(activeTab)} className={`pharmacy-btn ${saved ? 'pharmacy-btn-success' : 'pharmacy-btn-primary'}`} onClick={saveSettings}>
           {saved ? <CheckCircle2 /> : <Save />}{saved ? 'تم الحفظ' : 'حفظ التغييرات'}
         </button>
       </section>
@@ -183,17 +238,19 @@ export default function PharmacySettings() {
                 <label><span>رقم الترخيص</span><div className="pharmacy-input-with-icon"><ShieldCheck /><input value={draft.licenseNumber} onChange={(event) => updateField('licenseNumber', event.target.value)} /></div></label>
                 <label><span>رقم الدخول</span><div className="pharmacy-input-with-icon"><Building2 /><input value={user.phone || ''} readOnly /></div></label>
               </div>
-              <footer><button type="submit" className="pharmacy-btn pharmacy-btn-primary"><Save /> حفظ البيانات</button></footer>
+              <footer><button disabled={saving} type="submit" className="pharmacy-btn pharmacy-btn-primary"><Save /> حفظ البيانات</button></footer>
             </form>
           )}
+
+          {activeTab === 'profile' && <ProviderDocumentsPanel userId={user.id} />}
 
           {activeTab === 'hours' && (
             <section className="pharmacy-settings-section">
               <header><span><Clock3 /></span><div><h2>ساعات العمل</h2><p>تحكم في حالة الصيدلية ومواعيد استقبال الطلبات.</p></div></header>
               <div className="pharmacy-setting-row important"><span className="pharmacy-setting-icon"><Store /></span><div><strong>حالة الصيدلية الآن</strong><small>عند الإغلاق يعرف العملاء أن الطلبات ستراجع لاحقًا.</small></div><div className="pharmacy-setting-control"><b className={draft.open ? 'status-open' : 'status-closed'}>{draft.open ? 'مفتوحة' : 'مغلقة'}</b><Toggle checked={draft.open} onChange={(value) => updateField('open', value)} label="حالة الصيدلية" /></div></div>
               <div className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Clock3 /></span><div><strong>خدمة 24 ساعة</strong><small>تجاهل وقت الفتح والإغلاق واستقبال الطلبات طوال اليوم.</small></div><Toggle checked={draft.alwaysOpen} onChange={(value) => updateField('alwaysOpen', value)} label="خدمة 24 ساعة" /></div>
-              {!draft.alwaysOpen && <div className="pharmacy-time-grid"><label><span>وقت الفتح</span><input type="time" value={draft.openingTime} onChange={(event) => updateField('openingTime', event.target.value)} /></label><label><span>وقت الإغلاق</span><input type="time" value={draft.closingTime} onChange={(event) => updateField('closingTime', event.target.value)} /></label></div>}
-              <div className="pharmacy-week-schedule"><h3>أيام العمل</h3>{['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'].map((day, index) => <div key={day}><span>{day}</span><b className={index === 6 ? 'closed' : ''}>{index === 6 ? 'إجازة' : draft.alwaysOpen ? '24 ساعة' : `${draft.openingTime} - ${draft.closingTime}`}</b><button type="button">تعديل</button></div>)}</div>
+              {!draft.alwaysOpen && <div className="pharmacy-time-grid"><label><span>وقت الفتح</span><input id="pharmacy-opening-time" type="time" value={draft.openingTime} onChange={(event) => updateField('openingTime', event.target.value)} /></label><label><span>وقت الإغلاق</span><input type="time" value={draft.closingTime} onChange={(event) => updateField('closingTime', event.target.value)} /></label></div>}
+              <div className="pharmacy-week-schedule"><h3>أيام العمل</h3><p className="tf-muted">ساعات العمل الحالية مشتركة لجميع الأيام.</p>{['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'].map((day, index) => <div key={day}><span>{day}</span><b>{draft.alwaysOpen ? '24 ساعة' : `${draft.openingTime} - ${draft.closingTime}`}</b><button type="button" aria-label="تعديل ساعات العمل المشتركة لجميع الأيام" onClick={()=>{updateField('alwaysOpen',false);requestAnimationFrame(()=>document.getElementById('pharmacy-opening-time')?.focus());}}>تعديل</button></div>)}</div>
             </section>
           )}
 
@@ -232,9 +289,9 @@ export default function PharmacySettings() {
                 ['pharmacyNotifyMessages', 'رسائل العملاء', 'تنبيه عند وصول رسالة أو استفسار.'],
                 ['pharmacyNotifyStock', 'نقص المخزون', 'تنبيه عند وصول الدواء إلى الحد الأدنى.'],
                 ['pharmacyNotifyExpiry', 'انتهاء الصلاحية', 'تنبيه مبكر للأدوية القريبة من الانتهاء.'],
-              ].map(([key, label, description]) => <div key={key} className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Bell /></span><div><strong>{label}</strong><small>{description}</small></div><Toggle checked={accountPreferences[key]} onChange={(value) => void updateAccountPreference(key, value)} label={label} /></div>)}
-              <div className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Clock3 /></span><div><strong>ساعات الهدوء</strong><small>كتم الإشعارات غير العاجلة لحسابك خلال فترة محددة.</small></div><Toggle checked={accountPreferences.pharmacyQuietHours} onChange={(value) => void updateAccountPreference('pharmacyQuietHours', value)} label="ساعات الهدوء" /></div>
-              {accountPreferences.pharmacyQuietHours && <div className="pharmacy-time-grid"><label><span>من</span><input type="time" value={accountPreferences.pharmacyQuietFrom} onChange={(event) => void updateAccountPreference('pharmacyQuietFrom', event.target.value)} /></label><label><span>إلى</span><input type="time" value={accountPreferences.pharmacyQuietTo} onChange={(event) => void updateAccountPreference('pharmacyQuietTo', event.target.value)} /></label></div>}
+              ].map(([key, label, description]) => <div key={key} className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Bell /></span><div><strong>{label}</strong><small>{description}</small></div><Toggle disabled={preferenceSaving} checked={accountPreferences[key]} onChange={(value) => void updateAccountPreference(key, value)} label={label} /></div>)}
+              <div className="pharmacy-setting-row"><span className="pharmacy-setting-icon"><Clock3 /></span><div><strong>ساعات الهدوء</strong><small>كتم الإشعارات غير العاجلة لحسابك خلال فترة محددة.</small></div><Toggle disabled={preferenceSaving} checked={accountPreferences.pharmacyQuietHours} onChange={(value) => void updateAccountPreference('pharmacyQuietHours', value)} label="ساعات الهدوء" /></div>
+              {accountPreferences.pharmacyQuietHours && <div className="pharmacy-time-grid"><label><span>من</span><input disabled={preferenceSaving} type="time" value={accountPreferences.pharmacyQuietFrom} onChange={(event) => void updateAccountPreference('pharmacyQuietFrom', event.target.value)} /></label><label><span>إلى</span><input disabled={preferenceSaving} type="time" value={accountPreferences.pharmacyQuietTo} onChange={(event) => void updateAccountPreference('pharmacyQuietTo', event.target.value)} /></label></div>}
             </section>
           )}
 
@@ -263,26 +320,27 @@ export default function PharmacySettings() {
           {activeTab === 'security' && (
             <section className="pharmacy-settings-section">
               <header><span><ShieldCheck /></span><div><h2>الحساب والأمان</h2><p>راجع بيانات الصيدلي وحدّث رمز الدخول.</p></div></header>
-              <div className="pharmacy-account-card"><span>{(user.fullName || 'ص').charAt(0)}</span><div><strong>{user.fullName}</strong><small>{user.email}</small><p>حساب صيدلي موثّق داخل تبيان</p></div><b><ShieldCheck /> موثّق</b></div>
+              <div className="pharmacy-account-card"><span>{(user.fullName || 'ص').charAt(0)}</span><div><strong>{user.fullName}</strong><small>{user.email}</small><p>حساب صيدلي داخل تبيان</p></div><b><ShieldCheck /> {user.accountStatus==='active'?'حساب نشط':'قيد المراجعة'}</b></div>
               <form className="pharmacy-password-form" onSubmit={updatePassword}>
                 <h3><KeyRound /> تغيير رمز الدخول</h3>
                 {securityNotice && <div className={`pharmacy-settings-notice ${securityNotice.type}`}>{securityNotice.type === 'success' ? <CheckCircle2 /> : <LockKeyhole />}{securityNotice.text}</div>}
                 <div className="pharmacy-form-grid">
-                  <label className="wide"><span>رمز الدخول الحالي</span><input type="password" required value={security.current} onChange={(event) => setSecurity({ ...security, current: event.target.value })} /></label>
-                  <label><span>رمز الدخول الجديد</span><input type="password" required value={security.next} onChange={(event) => setSecurity({ ...security, next: event.target.value })} /></label>
-                  <label><span>تأكيد رمز الدخول</span><input type="password" required value={security.confirm} onChange={(event) => setSecurity({ ...security, confirm: event.target.value })} /></label>
+                  <label className="wide"><span>رمز الدخول الحالي</span><input type="password" inputMode="numeric" maxLength={6} disabled={securitySaving} required value={security.current} onChange={(event) => setSecurity({ ...security, current: event.target.value })} /></label>
+                  <label><span>رمز الدخول الجديد</span><input type="password" inputMode="numeric" maxLength={6} disabled={securitySaving} required value={security.next} onChange={(event) => setSecurity({ ...security, next: event.target.value })} /></label>
+                  <label><span>تأكيد رمز الدخول</span><input type="password" inputMode="numeric" maxLength={6} disabled={securitySaving} required value={security.confirm} onChange={(event) => setSecurity({ ...security, confirm: event.target.value })} /></label>
                 </div>
-                <button type="submit" className="pharmacy-btn pharmacy-btn-primary"><KeyRound /> تحديث رمز الدخول</button>
+                <button disabled={securitySaving} type="submit" className="pharmacy-btn pharmacy-btn-primary"><KeyRound /> {securitySaving ? 'جارٍ تحديث رمز الدخول…' : 'تحديث رمز الدخول'}</button>
               </form>
             </section>
           )}
 
-          {activeTab !== 'security' && (
+          {!['security', 'appearance', 'notifications'].includes(activeTab) && (
             <div className="pharmacy-settings-mobile-save">
               <button
                 type="button"
                 className={`pharmacy-btn ${saved ? 'pharmacy-btn-success' : 'pharmacy-btn-primary'}`}
                 onClick={saveSettings}
+                disabled={saving}
               >
                 {saved ? <CheckCircle2 /> : <Save />}
                 {saved ? 'تم حفظ التغييرات' : 'حفظ التغييرات'}

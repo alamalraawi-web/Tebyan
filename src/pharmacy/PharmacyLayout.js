@@ -1,5 +1,6 @@
+import { getProfileMediaUrl } from '../lib/profileMedia.js';
 import { NotificationBell, useNotifications } from '../followup/Notifications.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   NavLink,
   Navigate,
@@ -55,7 +56,23 @@ const pageTitles = [
 ];
 
 export default function PharmacyLayout() {
-  const user = useMemo(() => getCurrentUser(), []);
+  const user = getCurrentUser();
+  const [,setAuthRevision]=useState(0);
+  const [avatar, setAvatar] = useState(null);
+  useEffect(() => {
+    let active = true;
+    const uid = user?.id, path = user?.avatarPath;
+    setAvatar(null);
+    if (uid && path) void getProfileMediaUrl(path, { userId: uid }).then(url => {
+      if (active && getCurrentUser()?.id === uid) setAvatar({ uid, path, url });
+    }).catch(() => { if (active && getCurrentUser()?.id === uid) setAvatar(null); });
+    return () => { active = false; };
+  }, [user?.id, user?.avatarPath]);
+  const avatarUrl = avatar?.uid === user?.id && avatar?.path === user?.avatarPath ? avatar.url : '';
+
+  const [logoutError,setLogoutError]=useState(''),[logoutBusy,setLogoutBusy]=useState(false);
+  const logoutLock=useRef(false);
+  useEffect(()=>{const changed=()=>setAuthRevision(value=>value+1);window.addEventListener('tibyan:auth-changed',changed);return()=>window.removeEventListener('tibyan:auth-changed',changed);},[]);
   const navigate = useNavigate();
   const location = useLocation();
   const { data, summary, updateSection, loading, error, refresh } = usePharmacyStore();
@@ -118,12 +135,18 @@ export default function PharmacyLayout() {
   const pharmacyName = data.settings.pharmacyName || user.labName || data.profile.pharmacyName || 'صيدلية تبيان';
   const pharmacyAddress = data.settings.pharmacyAddress || user.labAddress || data.profile.pharmacyAddress || 'العنوان غير محدد';
   const isOpen = Boolean(data.settings.open);
-  const isChat = false;
+  // Only a selected conversation takes over the mobile viewport; list routes retain their navigation.
+  const chatQuery = new URLSearchParams(location.search);
+  const selectedChat = ['request', 'consultation', 'appointment'].some(key => Boolean(chatQuery.get(key)));
+  const isChat = /^\/pharmacy\/(?:messages|orders)\/[^/]+\/?$/.test(location.pathname)
+    || (/^\/pharmacy\/(?:messages|consultations|review-requests)\/?$/.test(location.pathname) && selectedChat);
   const pageMeta = pageTitles.find((item) => item.pattern.test(location.pathname)) || pageTitles.at(-1);
 
   async function signOut() {
-    await logout();
-    navigate('/login', { replace: true });
+    if(logoutLock.current)return;logoutLock.current=true;setLogoutBusy(true);setLogoutError('');
+    try{await logout();navigate('/login',{replace:true});}
+    catch(error){setLogoutError(error?.message||'تعذر تسجيل الخروج. أعد المحاولة.');}
+    finally{logoutLock.current=false;setLogoutBusy(false);}
   }
 
   function toggleAvailability() {
@@ -174,14 +197,14 @@ export default function PharmacyLayout() {
 
         <div className="pharmacy-sidebar-bottom">
           <div className="pharmacy-mini-profile">
-            <div className="pharmacy-avatar">{pharmacistName.trim().charAt(0) || 'ص'}</div>
+            <div className="pharmacy-avatar">{avatarUrl ? <img src={avatarUrl} alt="" onError={() => setAvatar(null)} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit', display: 'block' }} /> : pharmacistName.trim().charAt(0) || 'ص'}</div>
             <div>
               <strong>{pharmacistName}</strong>
               <small>صيدلي مسؤول</small>
             </div>
           </div>
 
-          <button type="button" className="pharmacy-logout" onClick={signOut}>
+          <button type="button" className="pharmacy-logout" disabled={logoutBusy} onClick={signOut}>
             <LogOut />
             تسجيل الخروج
           </button>
@@ -228,6 +251,7 @@ export default function PharmacyLayout() {
         )}
 
         <main className={`pharmacy-page ${isChat ? 'pharmacy-chat-main' : ''}`}>
+          {logoutError&&<p role="alert" className="tf-error">{logoutError}</p>}
           {error && <p className="tf-error" role="alert">{error}</p>}
           <Outlet
             context={{
