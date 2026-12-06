@@ -37,5 +37,5 @@ export function getTibyanLanguageInstruction() {
     "Preserve the user's requested structure and formatting.",
     "Only switch to another language if the user explicitly asks for that language.",
     "[END RESPONSE LANGUAGE OVERRIDE]",
-  ].join("\\n");
+  ].join("\n");
 }

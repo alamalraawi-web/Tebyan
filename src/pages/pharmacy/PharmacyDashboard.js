@@ -108,12 +108,12 @@ export default function PharmacyDashboard() {
       </section>
 
       <section className="pharmacy-stats-grid">
-        <StatCard icon={ShoppingBag} label="طلبات جديدة" value={newOrders} note="بانتظار المراجعة" tone="blue" trend="12%" />
+        <StatCard icon={ShoppingBag} label="طلبات جديدة" value={newOrders} note="بانتظار المراجعة" tone="blue" />
         <StatCard icon={ClipboardCheck} label="وصفات معلقة" value={pendingPrescriptions.length} note="تحتاج اعتمادًا" tone="orange" />
         <StatCard icon={PackageCheck} label="جاهزة للاستلام" value={readyOrders} note="أبلغ العملاء" tone="green" />
         <StatCard icon={Truck} label="قيد التوصيل" value={deliveringOrders} note="تابع المندوبين" tone="cyan" />
         <StatCard icon={AlertTriangle} label="تنبيهات المخزون" value={stockAlerts.length} note="نقص أو صلاحية" tone="red" />
-        <StatCard icon={Wallet} label="مبيعات مكتملة" value={formatCurrency(completedSales)} note="ضمن البيانات الحالية" tone="purple" trend="8%" />
+        <StatCard icon={Wallet} label="مبيعات مكتملة" value={formatCurrency(completedSales)} note="ضمن البيانات الحالية" tone="purple" />
       </section>
 
       <section className="pharmacy-dashboard-grid pharmacy-dashboard-grid-main">
@@ -132,7 +132,7 @@ export default function PharmacyDashboard() {
                 <span className={`pharmacy-order-avatar ${order.priority === 'urgent' ? 'urgent' : ''}`}>
                   {order.customer.name.charAt(0)}
                 </span>
-                <div className="pharmacy-order-main">
+                <div className="pharmacy-order-main" data-tibyan-sensitive-preview="true">
                   <strong>{order.customer.name}</strong>
                   <small>{order.id} · {order.medicines.length} أصناف</small>
                 </div>
@@ -151,9 +151,9 @@ export default function PharmacyDashboard() {
           <header className="pharmacy-panel-head">
             <div>
               <span className="pharmacy-panel-icon"><BarChart3 /></span>
-              <div><h2>أداء الأسبوع</h2><p>المبيعات حسب أيام الأسبوع</p></div>
+              <div><h2>أداء آخر 7 أيام</h2><p>المبيعات حسب السجلات اليومية</p></div>
             </div>
-            <span className="pharmacy-soft-chip"><TrendingUp /> +11.4%</span>
+            <span className="pharmacy-soft-chip"><TrendingUp /> بيانات الفترة</span>
           </header>
 
           <div className="pharmacy-mini-chart" aria-label="رسم مبيعات الأسبوع">
@@ -161,7 +161,7 @@ export default function PharmacyDashboard() {
               <div key={item.day} className="pharmacy-chart-column">
                 <span className="pharmacy-chart-value">{formatCurrency(item.sales)}</span>
                 <div className="pharmacy-chart-track">
-                  <i style={{ height: `${Math.max(16, (item.sales / maxSales) * 100)}%` }} />
+                  <i style={{ height: `${Math.max(0, (item.sales / maxSales) * 100)}%` }} />
                 </div>
                 <small>{item.day}</small>
               </div>
@@ -250,7 +250,7 @@ export default function PharmacyDashboard() {
 
       <section className="pharmacy-daily-note">
         <span><CheckCircle2 /></span>
-        <div><strong>مؤشر التشغيل جيد</strong><p>أعلى أولوية الآن: مراجعة الوصفات الجديدة وتحديث مخزون الأدوية منخفضة الكمية.</p></div>
+        <div><strong>{newOrders||pendingPrescriptions.length||stockAlerts.length?'توجد عناصر تحتاج المتابعة':'لا توجد تنبيهات ضمن البيانات الحالية'}</strong><p>طلبات جديدة: {newOrders} · وصفات معلقة: {pendingPrescriptions.length} · تنبيهات مخزون: {stockAlerts.length}.</p></div>
         <Link to="/pharmacy/reports">التقرير اليومي <ArrowLeft /></Link>
       </section>
     </div>

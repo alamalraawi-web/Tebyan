@@ -428,7 +428,7 @@ export default function TibyanHeader({ homePath = "/home", settingsPath = "/main
                 className={`tibyan-desktop-nav-item${active ? " is-active" : ""}`}
                 onClick={() => {
                   if (item.id === "home" && active) {
-                    window.scrollTo({ top: 0, behavior: "smooth" });
+                    window.scrollTo({ top: 0, behavior: window.__TIBYAN_SETTINGS__?.reducedMotion || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth" });
                     return;
                   }
                   navigate(item.href);

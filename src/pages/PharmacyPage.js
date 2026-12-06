@@ -399,6 +399,13 @@ export default function PharmacyPage() {
     [pharmacyResults, selectedPharmacy],
   );
 
+  const paymentOptions=[['cash','عند الاستلام','paymentCash'],['card','بطاقة بنكية','paymentCard'],['wallet','محفظة إلكترونية','paymentWallet'],['bank','حساب بنكي','paymentTransfer']];
+  useEffect(()=>{
+    if(!chosenPharmacy?.inventoryId)return;
+    setDeliveryMode(mode=>(mode==='delivery'?chosenPharmacy.deliveryEnabled:chosenPharmacy.pickupEnabled)?mode:chosenPharmacy.pickupEnabled?'pickup':chosenPharmacy.deliveryEnabled?'delivery':'');
+    setPaymentMode(mode=>paymentOptions.some(([id,,field])=>id===mode&&chosenPharmacy[field])?mode:paymentOptions.find(([, ,field])=>chosenPharmacy[field])?.[0]||'');
+  },[chosenPharmacy]);
+
   const workflowSteps = useMemo(() => [
     { Icon: CameraIcon, num: "01", label: "صورة أو سؤال", done: Boolean(question.trim() || medicineName.trim() || medicineImage || reportName || searched) },
     { Icon: RadarIcon, num: "02", label: "تحقق من التوفر", done: searched },
@@ -531,20 +538,17 @@ export default function PharmacyPage() {
         dirs = result.data || [];
       }
       const dirMap = new Map(dirs.map((row) => [row.pharmacy_id, row]));
-      const best = new Map();
-      rows.forEach((row) => {
-        const current = best.get(row.pharmacy_id);
-        if (!current || Number(row.quantity || 0) > Number(current.quantity || 0)) best.set(row.pharmacy_id, row);
-      });
-      const mapped = [...best.values()].map((stockRow) => {
+      // Keep each medicine/strength selectable, even at the same pharmacy.
+      const mapped = rows.map((stockRow) => {
         const ph = dirMap.get(stockRow.pharmacy_id) || {};
         return {
           pharmacy_id: stockRow.pharmacy_id, name: ph.name || 'صيدلية', city: ph.city || '', address: ph.address || '',
           stock: stockRow.status === 'out' ? 'غير متوفر' : stockRow.status === 'low' ? 'كمية محدودة' : 'متوفر',
           quantity: Number(stockRow.quantity || 0), salePrice: Number(stockRow.sale_price || 0), inventoryId: stockRow.inventory_id,
           medicineId: stockRow.medicine_id, medicineName: stockRow.name, concentration: stockRow.concentration || '', prescriptionRequired: Boolean(stockRow.prescription_required),
-          deliveryEnabled: ph.delivery_enabled, pickupEnabled: ph.pickup_enabled, deliveryFee: Number(ph.delivery_fee || 0), preparationMinutes: ph.preparation_minutes,
-          rating: Number(ph.rating || 0),
+          deliveryEnabled: ph.delivery_enabled!==false, pickupEnabled: ph.pickup_enabled!==false, deliveryFee: Number(ph.delivery_fee || 0), preparationMinutes: ph.preparation_minutes,
+          rating: Number(ph.rating || 0), minOrder:Number(ph.min_order||0),
+          paymentCash:ph.payment_cash!==false,paymentCard:ph.payment_card!==false,paymentWallet:ph.payment_wallet!==false,paymentTransfer:ph.payment_transfer!==false,
         };
       });
       setPharmacyResults(mapped); setSearched(true);
@@ -558,6 +562,9 @@ export default function PharmacyPage() {
     const selected=chosenPharmacy;
     if(!selected?.inventoryId) {setPanelError('اختر دواءً وصيدلية من نتائج البحث.');return;}
     if(selected.quantity<=0) {setPanelError('الدواء غير متوفر.');return;}
+    if(!['pickup','delivery'].includes(deliveryMode)||(deliveryMode==='delivery'?!selected.deliveryEnabled:!selected.pickupEnabled)){setPanelError('اختر طريقة استلام تدعمها الصيدلية.');return;}
+    if(!paymentOptions.some(([id,,field])=>id===paymentMode&&selected[field])){setPanelError('اختر طريقة دفع تدعمها الصيدلية.');return;}
+    if(selected.salePrice<selected.minOrder){setPanelError(`قيمة الصنف أقل من الحد الأدنى لطلب هذه الصيدلية (${selected.minOrder} ر.س). تواصل مع الصيدلية لاستكمال الطلب.`);return;}
     if(deliveryMode==='delivery'&&!deliveryAddress.trim()) {setPanelError('اكتب عنوان التوصيل.');return;}
     saveLock.current=true;setSaving(true);setPanelError('');
     try {
@@ -864,8 +871,8 @@ export default function PharmacyPage() {
                     </button>
                   </div>
 
-                  {medicineImage && <img className="ph-preview" src={medicineImage} alt="صورة الدواء" />}
-                  {reportName && <p className="ph-file">تم إرفاق: {reportName}</p>}
+                  {medicineImage && <img data-tibyan-sensitive-preview="true" className="ph-preview" src={medicineImage} alt="صورة الدواء" />}
+                  {reportName && <p data-tibyan-sensitive-preview="true" className="ph-file">تم إرفاق: {reportName}</p>}
 
                   <input ref={imageInputRef} type="file" accept="image/*" hidden onChange={handleImage} />
                   <input ref={reportInputRef} type="file" accept=".pdf,image/*" hidden onChange={handleReport} />
@@ -896,10 +903,10 @@ export default function PharmacyPage() {
                       <button
                         type="button"
                         className={selectedPharmacy === index ? "selected" : ""}
-                        key={item.name}
+                        key={item.inventoryId}
                         onClick={() => setSelectedPharmacy(index)}
                       >
-                        <div><strong>{item.name}</strong><small>{[item.city, item.address, item.preparationMinutes ? `تجهيز ${item.preparationMinutes} د` : ""].filter(Boolean).join(" • ")}</small></div>
+                        <div><strong>{item.medicineName} {item.concentration}</strong><small>{item.name} · {item.salePrice} ر.س · وحدة واحدة</small><small>{[item.city, item.address, item.preparationMinutes ? `تجهيز ${item.preparationMinutes} د` : ""].filter(Boolean).join(" • ")}</small>{item.prescriptionRequired&&<small>يتطلب مراجعة وصفة طبية</small>}</div>
                         <span>{item.stock}</span>
                       </button>
                     ))}
@@ -911,6 +918,7 @@ export default function PharmacyPage() {
                       type="button"
                       className={deliveryMode === "pickup" ? "selected" : ""}
                       onClick={() => setDeliveryMode("pickup")}
+                      disabled={!chosenPharmacy?.pickupEnabled}
                     >
                       <MapIcon />
                       <span>استلام من الصيدلية</span>
@@ -919,6 +927,7 @@ export default function PharmacyPage() {
                       type="button"
                       className={deliveryMode === "delivery" ? "selected green" : ""}
                       onClick={() => setDeliveryMode("delivery")}
+                      disabled={!chosenPharmacy?.deliveryEnabled}
                     >
                       <DroneIcon />
                       <span>توصيل إلى الموقع</span>
@@ -928,16 +937,13 @@ export default function PharmacyPage() {
                   {deliveryMode==='delivery' && <><label htmlFor="order-address">عنوان التوصيل</label><textarea id="order-address" value={deliveryAddress} maxLength={1000} onChange={e=>setDeliveryAddress(e.target.value)} placeholder="المدينة، الحي، الشارع وأقرب علامة"/></>}
                   <p className="tf-muted">اختيار طريقة الدفع لا ينفذ دفعًا إلكترونيًا. المبلغ النهائي والحالة يظهران في متابعة الطلب.</p>
                   <div className="ph-payments" aria-label="طرق الدفع">
-                    {[
-                      ["wallet", "محفظة إلكترونية"],
-                      ["bank", "حساب بنكي"],
-                      ["cash", "عند الاستلام"],
-                    ].map(([value, label]) => (
+                    {paymentOptions.map(([value, label, field]) => (
                       <button
                         type="button"
                         key={value}
                         className={paymentMode === value ? "selected" : ""}
                         onClick={() => setPaymentMode(value)}
+                        disabled={!chosenPharmacy?.[field]}
                       >
                         {label}
                       </button>
@@ -945,10 +951,10 @@ export default function PharmacyPage() {
                   </div>
 
                   <div className="ph-summary">
-                    {chosenPharmacy ? `${chosenPharmacy.name} — ${deliveryMode === "pickup" ? "استلام شخصي" : "توصيل"} — ${paymentMode === "wallet" ? "محفظة إلكترونية" : paymentMode === "bank" ? "حساب بنكي" : "عند الاستلام"} — ${Number(chosenPharmacy.salePrice || 0)} ر.س` : "اختر صيدلية لإكمال الطلب"}
+                    {chosenPharmacy ? `${chosenPharmacy.medicineName} ${chosenPharmacy.concentration} — وحدة واحدة — ${chosenPharmacy.name} — ${deliveryMode === "pickup" ? "استلام شخصي" : "توصيل"} — ${paymentOptions.find(([value])=>value===paymentMode)?.[1]||"اختر طريقة الدفع"} — الإجمالي المتوقع ${Number(chosenPharmacy.salePrice||0)+(deliveryMode==="delivery"?Number(chosenPharmacy.deliveryFee||0):0)} ر.س` : "اختر صيدلية لإكمال الطلب"}
                   </div>
 
-                  <button className="ph-main-btn green" type="button" onClick={confirmMedicineOrder} disabled={saving || !chosenPharmacy}>
+                  <button className="ph-main-btn green" type="button" onClick={confirmMedicineOrder} disabled={saving || !chosenPharmacy || !deliveryMode || !paymentMode}>
                     {saving ? "جارٍ حفظ الطلب..." : "تأكيد الطلب"}
                   </button>
                 </>

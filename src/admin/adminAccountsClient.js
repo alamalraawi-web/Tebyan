@@ -1,9 +1,10 @@
 import { supabase } from '../lib/supabaseClient.js';
-import { getCurrentUser, normalizePhone } from '../auth/authStore.js';
+import { businessDate } from '../lib/businessDate.js';
+import { getCurrentUser, normalizePhone, normalizeDigits } from '../auth/authStore.js';
 
 const ENDPOINT = '/api/admin-accounts';
 
-export const ADMIN_ACCOUNT_ROLES = { patient: 'مريض', doctor: 'طبيب', pharmacist: 'صيدلي', admin: 'مسؤول الإدارة', super_admin: 'مدير النظام' };
+export const ADMIN_ACCOUNT_ROLES = Object.freeze(Object.assign(Object.create(null), { patient: 'مريض', doctor: 'طبيب', pharmacist: 'صيدلي', admin: 'مسؤول الإدارة', super_admin: 'مدير النظام' }));
 export const ADMIN_ACCOUNT_SPECIALTIES = ['الطب العام', 'طب الأسرة', 'الباطنة', 'الأطفال', 'القلب', 'العيون', 'الجلدية', 'العظام', 'النساء والولادة', 'الطب النفسي', 'الأسنان', 'المختبرات الطبية', 'مخ وأعصاب', 'أنف وأذن وحنجرة', 'أخرى'];
 
 function accountError(code, message, extra = {}) {
@@ -11,7 +12,7 @@ function accountError(code, message, extra = {}) {
 }
 
 export function normalizeAccountDigits(value) {
-  return String(value || '').replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) - (digit >= '۰' ? 1776 : 1632)));
+  return normalizeDigits(value);
 }
 
 export function normalizeAccountPhone(value) {
@@ -39,8 +40,7 @@ export function buildCreateAccountFields(values, capabilities) {
   if (role === 'patient') {
     if (values.birthDate) {
       const parsed = new Date(`${values.birthDate}T00:00:00.000Z`);
-      const today = new Date();
-      const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      const localDate = businessDate();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(values.birthDate) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== values.birthDate || values.birthDate > localDate) throw accountError('INVALID_DATE', 'أدخل تاريخ ميلاد صحيحًا لا يتجاوز اليوم.');
       result.birthDate = values.birthDate;
     }

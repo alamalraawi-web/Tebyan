@@ -554,120 +554,29 @@ function wait(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-function getGeminiErrorMessage(status, data = {}) {
-  const errors = {
-    400: "الطلب المرسل إلى Google AI Studio غير صالح.",
-    401: "مفتاح Google AI Studio غير صالح أو تم إلغاؤه.",
-    403: "المفتاح لا يمتلك صلاحية استخدام Gemini API.",
-    404: "نموذج Gemini المحدد غير متاح.",
-    429: "الخدمة مشغولة مؤقتاً بسبب كثرة الطلبات. سأعيد المحاولة تلقائياً.",
-    500: "حدث خطأ مؤقت في خدمة الذكاء الاصطناعي.",
-    502: "خدمة الذكاء الاصطناعي غير متاحة مؤقتاً.",
-    503: "خدمة الذكاء الاصطناعي مشغولة مؤقتاً.",
-    504: "استغرق الخادم وقتاً أطول من المتوقع.",
-  };
-  return errors[status] || data?.error?.message || `فشل الاتصال بـGoogle AI Studio (${status}).`;
-}
+const AI_RETRY_DELAYS = [700, 1600];
 
 function isRetryableGeminiStatus(status) {
   return [429, 500, 502, 503, 504].includes(Number(status));
 }
 
-async function readGeminiStream(response, onProgress) {
-  if (!response.body?.getReader) {
-    const raw = await response.text();
-    let collected = "";
-    let finishReason = "";
-
-    raw.split(/\r?\n/).forEach((line) => {
-      if (!line.startsWith("data:")) return;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") return;
-      try {
-        const data = JSON.parse(payload);
-        const candidate = data?.candidates?.[0];
-        const piece = candidate?.content?.parts
-          ?.filter((part) => part?.thought !== true)
-          ?.map((part) => part?.text || "")
-          ?.join("") || "";
-        if (piece) {
-          collected += piece;
-          onProgress(collected);
-        }
-        if (candidate?.finishReason) finishReason = candidate.finishReason;
-      } catch {
-        // نتجاهل السطر غير المكتمل ونواصل بقية الرد.
-      }
-    });
-
-    return { text: collected, finishReason };
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-  let collected = "";
-  let finishReason = "";
-
-  const consumeEvent = (eventBlock) => {
-    const dataText = eventBlock
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trim())
-      .join("\n");
-
-    if (!dataText || dataText === "[DONE]") return;
-
-    const data = JSON.parse(dataText);
-    const candidate = data?.candidates?.[0];
-    const piece = candidate?.content?.parts
-      ?.filter((part) => part?.thought !== true)
-      ?.map((part) => part?.text || "")
-      ?.join("") || "";
-
-    if (piece) {
-      collected += piece;
-      onProgress(collected);
-    }
-
-    if (candidate?.finishReason) finishReason = candidate.finishReason;
-  };
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const blocks = buffer.split(/\r?\n\r?\n/);
-    buffer = blocks.pop() || "";
-
-    for (const block of blocks) {
-      if (!block.trim()) continue;
-      consumeEvent(block);
-    }
-  }
-
-  buffer += decoder.decode();
-  if (buffer.trim()) {
+async function requestTibyanReply(body) {
+  const { data, error } = await supabase.functions.invoke("tebyan-ai", { body: { assistant: "tibyan", request: body } });
+  if (error) {
+    let message = "تعذر الاتصال بخدمة المساعد. حاول مرة أخرى بعد لحظات.";
     try {
-      consumeEvent(buffer);
-    } catch {
-      // إن وصل جزء أخير غير مكتمل فلن نعرض نصاً مشوهاً.
-    }
+      const response = await error.context?.json();
+      if (typeof response?.error === "string") message = response.error;
+    } catch { /* Some network failures have no JSON response. */ }
+    const failure = new Error(message);
+    failure.status = Number(error.context?.status || error.status) || 0;
+    throw failure;
   }
-
-  return { text: collected, finishReason };
-}
-
-async function requestGeminiStream(_model, body, _onProgress) {
-  const {data,error}=await supabase.functions.invoke('tebyan-ai',{body:{assistant:'tibyan',request:body}});
-  if(error){
-    let message='خدمة المساعد غير مهيأة أو تعذر الاتصال بها. يلزم نشر دالة tebyan-ai وإعدادها على الخادم.';
-    try{const response=await error.context?.json();if(response?.error)message=response.error;}catch{/* generic message */}
-    throw new Error(message);
-  }
-  if(data?.error)throw new Error(data.error);
-  return {text:data?.text||'',finishReason:data?.finishReason||'STOP'};
+  if (data?.error) throw new Error(typeof data.error === "string" ? data.error : "تعذر إكمال الطلب.");
+  return {
+    text: typeof data?.text === "string" ? data.text : "",
+    finishReason: typeof data?.finishReason === "string" ? data.finishReason : "STOP",
+  };
 }
 
 function buildTibyanSiteContext() {
@@ -683,8 +592,10 @@ export default function TibyanAI({ variant = "global-header" }) {
   const [input, setInput] = useState("");
   useEffect(()=>{
     const uid=getCurrentUser()?.id; if(!uid)return;
-    const key=`tibyan-ai-prefill:${uid}`,draft=sessionStorage.getItem(key);
-    if(draft){setInput(draft);setOpen(true);sessionStorage.removeItem(key);}
+    try {
+      const key=`tibyan-ai-prefill:${uid}`,draft=sessionStorage.getItem(key);
+      if(draft){setInput(draft);setOpen(true);sessionStorage.removeItem(key);}
+    } catch { /* Draft prefill is optional when browser storage is unavailable. */ }
   },[]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -692,6 +603,7 @@ export default function TibyanAI({ variant = "global-header" }) {
   const [streaming, setStreaming] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [fileError, setFileError] = useState("");
+  const [readingFiles, setReadingFiles] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraStream, setCameraStream] = useState(null);
   const [cameraFacing, setCameraFacing] = useState("environment");
@@ -699,6 +611,11 @@ export default function TibyanAI({ variant = "global-header" }) {
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
   const cameraStreamRef = useRef(null);
+  const cameraRequestRef = useRef(0);
+  const fileReadRef = useRef(0);
+  const mountedRef = useRef(true);
+  const chatRef = useRef(null);
+  const cameraDialogRef = useRef(null);
   const pendingAttachmentsRef = useRef([]);
 
   const endRef = useRef(null);
@@ -719,6 +636,7 @@ export default function TibyanAI({ variant = "global-header" }) {
       typewriterResolveRef.current?.(); typewriterResolveRef.current = null;
       turnRef.current = null;
       pendingAttachmentsRef.current = [];
+      fileReadRef.current += 1; setReadingFiles(false); closeTibyanCamera();
       setInput(""); setSelectedFiles([]); setFileError(""); setError("");
       setStreamingText(""); setStreaming(false); setLoading(false);
     }
@@ -737,7 +655,7 @@ export default function TibyanAI({ variant = "global-header" }) {
       let index = 0;
 
       const writeNext = () => {
-        if (!isAiTurnCurrent(turn) || index >= fullText.length) {
+        if (!mountedRef.current || !isAiTurnCurrent(turn) || index >= fullText.length) {
           typewriterTimerRef.current = null;
           typewriterResolveRef.current = null;
           resolve();
@@ -766,23 +684,43 @@ export default function TibyanAI({ variant = "global-header" }) {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ""));
       reader.onerror = () => reject(new Error(`تعذرت قراءة الملف: ${file.name}`));
+      reader.onabort = () => reject(new Error(`أُلغيت قراءة الملف: ${file.name}`));
       reader.readAsDataURL(file);
     });
   }
 
   async function addTibyanFiles(fileList) {
     const incoming = Array.from(fileList || []);
+    if (!incoming.length || loading || streaming || readingFiles) return;
+    const readId = ++fileReadRef.current;
+    const userId = getCurrentUser()?.id;
+    setFileError("");
     const accepted = incoming.filter((file) => file.type.startsWith("image/") || file.type === "application/pdf" || file.type === "text/plain");
     if (accepted.length !== incoming.length) setFileError("الأنواع المدعومة: الصور وPDF وTXT فقط.");
     const room = Math.max(0, 5 - selectedFiles.length);
     if (accepted.length > room) setFileError("يمكن إرفاق 5 ملفات كحد أقصى.");
-    const ready = accepted.slice(0, room).filter((file) => file.size <= 8 * 1024 * 1024);
-    if (accepted.some((file) => file.size > 8 * 1024 * 1024)) setFileError("حجم الملف الواحد يجب ألا يتجاوز 8 ميجابايت.");
-    const converted = await Promise.all(ready.map(async (file) => {
-      const dataUrl = await readTibyanFile(file);
-      return { name: file.name, mimeType: file.type, data: dataUrl.split(",")[1] || "", size: file.size };
-    }));
-    setSelectedFiles((current) => [...current, ...converted].slice(0, 5));
+    const limited = accepted.slice(0, room);
+    if (limited.some((file) => file.size > 8 * 1024 * 1024)) setFileError("حجم الملف الواحد يجب ألا يتجاوز 8 ميجابايت.");
+    if (limited.some((file) => file.size === 0)) setFileError("لا يمكن إرفاق ملف فارغ.");
+    const ready = limited.filter((file) => file.size > 0 && file.size <= 8 * 1024 * 1024);
+    if (!ready.length) return;
+    setReadingFiles(true);
+    try {
+      const converted = await Promise.all(ready.map(async (file) => {
+        const dataUrl = await readTibyanFile(file);
+        const data = dataUrl.split(",")[1] || "";
+        if (!data) throw new Error(`تعذرت قراءة الملف: ${file.name}`);
+        return { name: file.name, mimeType: file.type, data, size: file.size };
+      }));
+      if (!mountedRef.current || readId !== fileReadRef.current || getCurrentUser()?.id !== userId) return;
+      setSelectedFiles((current) => [...current, ...converted].slice(0, 5));
+    } catch (failure) {
+      if (mountedRef.current && readId === fileReadRef.current && getCurrentUser()?.id === userId) {
+        setFileError(failure?.message || "تعذرت قراءة المرفقات. حاول اختيارها مرة أخرى.");
+      }
+    } finally {
+      if (mountedRef.current && readId === fileReadRef.current) setReadingFiles(false);
+    }
   }
 
   useEffect(() => {
@@ -806,6 +744,12 @@ export default function TibyanAI({ variant = "global-header" }) {
   }
 
   async function requestTibyanCamera(facing = cameraFacing) {
+    if (!mountedRef.current) return;
+    const requestId = ++cameraRequestRef.current;
+    const userId = getCurrentUser()?.id;
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    setCameraStream(null);
     setCameraError("");
     setCameraFacing(facing);
     setCameraOpen(true);
@@ -813,51 +757,71 @@ export default function TibyanAI({ variant = "global-header" }) {
       setCameraError("يلزم فتح تبيان عبر HTTPS أو localhost حتى يسمح المتصفح باستخدام الكاميرا.");
       return;
     }
-    let permissionRequest;
     try {
-      // Request camera permission synchronously from the user's click.
-      permissionRequest = navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } } });
-    } catch (err) {
-      setCameraError(tibyanCameraError(err));
-      return;
-    }
-    try {
-      const stream = await permissionRequest;
-      if (cameraStreamRef.current) cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+      if (!mountedRef.current || requestId !== cameraRequestRef.current || getCurrentUser()?.id !== userId || document.hidden) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       cameraStreamRef.current = stream;
       setCameraStream(stream);
     } catch (err) {
-      setCameraError(tibyanCameraError(err));
+      if (mountedRef.current && requestId === cameraRequestRef.current && getCurrentUser()?.id === userId) {
+        setCameraError(tibyanCameraError(err));
+      }
     }
   }
 
   async function switchTibyanCamera() {
-    const next = cameraFacing === "environment" ? "user" : "environment";
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
-      cameraStreamRef.current = null;
-      setCameraStream(null);
-    }
-    await requestTibyanCamera(next);
+    await requestTibyanCamera(cameraFacing === "environment" ? "user" : "environment");
   }
 
   function closeTibyanCamera() {
-    setCameraOpen(false);
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
-      cameraStreamRef.current = null;
+    cameraRequestRef.current += 1;
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    if (mountedRef.current) {
+      setCameraOpen(false);
+      setCameraError("");
+      setCameraStream(null);
     }
-    setCameraStream(null);
   }
+
+  function closeChat() {
+    closeTibyanCamera();
+    setOpen(false);
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const stopWhenHidden = () => { if (document.hidden) closeTibyanCamera(); };
+    const stopOnPageHide = () => closeTibyanCamera();
+    document.addEventListener("visibilitychange", stopWhenHidden);
+    window.addEventListener("pagehide", stopOnPageHide);
+    return () => {
+      mountedRef.current = false;
+      cameraRequestRef.current += 1;
+      fileReadRef.current += 1;
+      cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+      document.removeEventListener("visibilitychange", stopWhenHidden);
+      window.removeEventListener("pagehide", stopOnPageHide);
+    };
+  }, []);
 
   function captureTibyanPhoto() {
     const video = videoRef.current;
-    if (!video?.videoWidth) { setCameraError("انتظر حتى تظهر صورة الكاميرا."); return; }
+    if (!video?.videoWidth || !video.videoHeight) { setCameraError("انتظر حتى تظهر صورة الكاميرا."); return; }
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-    canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const context = canvas.getContext("2d");
+    if (!context) { setCameraError("تعذر تجهيز الصورة. حاول مرة أخرى."); return; }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
     const base64 = canvas.toDataURL("image/jpeg", .88).split(",")[1] || "";
-    setSelectedFiles((items) => items.length >= 5 ? items : [...items, { name: `tibyan-photo-${Date.now()}.jpg`, mimeType: "image/jpeg", data: base64, size: Math.floor(base64.length * .75) }]);
+    const size = Math.floor(base64.length * .75);
+    if (!base64 || size > 8 * 1024 * 1024) { setCameraError("حجم الصورة أكبر من الحد المسموح به."); return; }
+    if (selectedFiles.length >= 5) { setCameraError("يمكن إرفاق 5 ملفات كحد أقصى."); return; }
+    setSelectedFiles((items) => items.length >= 5 ? items : [...items, { name: `tibyan-photo-${Date.now()}.jpg`, mimeType: "image/jpeg", data: base64, size }]);
     closeTibyanCamera();
   }
 
@@ -865,7 +829,7 @@ export default function TibyanAI({ variant = "global-header" }) {
     event?.preventDefault();
     const message = (forcedMessage || input).trim();
     const attachments = selectedFiles;
-    if ((!message && !attachments.length) || loading || streaming || turnRef.current) return;
+    if ((!message && !attachments.length) || loading || streaming || readingFiles || turnRef.current) return;
     let turn;
     try {
       turn = beginAiTurn("tibyan", current => [...(current.length ? current : [WELCOME_MESSAGE]), { role: "user", content: message, attachments }]);
@@ -891,7 +855,7 @@ export default function TibyanAI({ variant = "global-header" }) {
             if (!attachment.data) continue;
             if (attachment.mimeType === "text/plain") {
               const bytes = Uint8Array.from(atob(attachment.data), (char) => char.charCodeAt(0));
-              parts.push({ text: `محتوى الملف النصي (${attachment.name}):\\n${new TextDecoder().decode(bytes).slice(0, 20000)}` });
+              parts.push({ text: `محتوى الملف النصي (${attachment.name}):\n${new TextDecoder().decode(bytes).slice(0, 20000)}` });
             } else {
               parts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
             }
@@ -915,46 +879,17 @@ ${getTibyanLanguageInstruction()}` }],
       };
 
       let result = null;
-      let lastError = null;
-
-      modelLoop:
-      for (const model of GOOGLE_AI_MODELS) {
-        for (let attempt = 0; attempt <= GOOGLE_AI_RETRY_DELAYS.length; attempt += 1) {
-          if (attempt > 0) {
-            await wait(GOOGLE_AI_RETRY_DELAYS[attempt - 1]);
-          }
-
-          try {
-            setStreamingText("");
-            setStreaming(false);
-
-            if (!isAiTurnCurrent(turn)) return;
-            result = await requestGeminiStream(model, requestBody, () => {
-              // نجمع الرد من Gemini أولاً ثم نعرضه حرفاً حرفاً بشكل نظيف.
-            });
-
-            if (!isAiTurnCurrent(turn)) return;
-            if (result?.text?.trim()) break modelLoop;
-            throw new Error("وصل رد فارغ من النموذج. حاول مرة أخرى.");
-          } catch (err) {
-            lastError = err;
-            const retryable = isRetryableGeminiStatus(err?.status);
-
-            if (retryable && attempt < GOOGLE_AI_RETRY_DELAYS.length) {
-              continue;
-            }
-
-            if (retryable) {
-              break;
-            }
-
-            throw err;
-          }
+      for (let attempt = 0; attempt <= AI_RETRY_DELAYS.length; attempt += 1) {
+        if (attempt > 0) await wait(AI_RETRY_DELAYS[attempt - 1]);
+        if (!isAiTurnCurrent(turn)) return;
+        try {
+          result = await requestTibyanReply(requestBody);
+          if (!isAiTurnCurrent(turn)) return;
+          if (!result.text.trim()) throw new Error("وصل رد فارغ من الخدمة. حاول مرة أخرى.");
+          break;
+        } catch (failure) {
+          if (!isRetryableGeminiStatus(failure?.status) || attempt === AI_RETRY_DELAYS.length) throw failure;
         }
-      }
-
-      if (!result?.text?.trim()) {
-        throw lastError || new Error("تعذر الحصول على رد من مساعد تبيان.");
       }
 
       const reply = cleanAiReply(result.text);
@@ -971,12 +906,11 @@ ${getTibyanLanguageInstruction()}` }],
 ${TIBYAN_AI_CLOSING_MESSAGE}`;
 
       if (!isAiTurnCurrent(turn)) return;
-      await typeReply(completeReply, turn);
+      if (mountedRef.current) await typeReply(completeReply, turn);
       if (!appendAiReply(turn, completeReply)) return;
-      setStreamingText("");
-      setStreaming(false);
+      if (mountedRef.current) { setStreamingText(""); setStreaming(false); }
     } catch (err) {
-      if (turnRef.current !== turn || !isAiTurnCurrent(turn)) return;
+      if (!mountedRef.current || turnRef.current !== turn || !isAiTurnCurrent(turn)) return;
       setStreamingText("");
       setStreaming(false);
 
@@ -988,7 +922,7 @@ ${TIBYAN_AI_CLOSING_MESSAGE}`;
     } finally {
       if (turnRef.current === turn) {
         turnRef.current = null; pendingAttachmentsRef.current = [];
-        setLoading(false); setStreaming(false); setStreamingText("");
+        if (mountedRef.current) { setLoading(false); setStreaming(false); setStreamingText(""); }
       }
     }
   }
@@ -1000,17 +934,33 @@ ${TIBYAN_AI_CLOSING_MESSAGE}`;
   useEffect(() => {
     if (!open) return undefined;
     const previousOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") { event.preventDefault(); cameraOpen ? closeTibyanCamera() : closeChat(); return; }
+      if (event.key !== "Tab") return;
+      const modal = cameraOpen ? cameraDialogRef.current : chatRef.current;
+      const controls = Array.from(modal?.querySelectorAll("button:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex='-1'])") || []);
+      if (!controls.length) return;
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !modal?.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !modal?.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    window.setTimeout(() => inputRef.current?.focus(), 120);
+    const focusTimer = window.setTimeout(() => {
+      if (cameraOpen) cameraDialogRef.current?.querySelector("button")?.focus();
+      else inputRef.current?.focus();
+    }, 120);
     return () => {
+      window.clearTimeout(focusTimer);
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus?.();
     };
-  }, [open]);
+  }, [open, cameraOpen]);
 
   useEffect(() => {
     if (variant !== "global-header" || typeof document === "undefined") return undefined;
@@ -1074,8 +1024,8 @@ ${TIBYAN_AI_CLOSING_MESSAGE}`;
   const quickQuestions = ["ما هي خدمات تبيان؟", "كيف أحجز استشارة؟", "أين أجد المختبرات؟"];
 
   const chat = open && typeof document !== "undefined" ? createPortal(
-    <div className="tibyan-chat-overlay" onMouseDown={(event) => event.target === event.currentTarget && setOpen(false)}>
-      <section className="tibyan-chat-window" role="dialog" aria-modal="true" aria-label="مساعد تبيان الذكي">
+    <div className="tibyan-chat-overlay" onMouseDown={(event) => event.target === event.currentTarget && closeChat()}>
+      <section className="tibyan-chat-window" ref={chatRef} role="dialog" aria-modal="true" aria-label="مساعد تبيان الذكي">
         <header className="tibyan-chat-header">
           <div className="tibyan-chat-identity">
             <span className="tibyan-chat-avatar"><AiIcon /></span>
@@ -1084,7 +1034,7 @@ ${TIBYAN_AI_CLOSING_MESSAGE}`;
               <small><i /> متصل الآن</small>
             </div>
           </div>
-          <button className="tibyan-chat-close" type="button" onClick={() => setOpen(false)} aria-label="إغلاق المحادثة">
+          <button className="tibyan-chat-close" type="button" onClick={closeChat} aria-label="إغلاق المحادثة">
             <CloseIcon />
           </button>
         </header>
@@ -1123,7 +1073,7 @@ ${TIBYAN_AI_CLOSING_MESSAGE}`;
             {messages.map((message, index) => (
               <div key={index} className={`tibyan-chat-row ${message.role}`}>
                 <div className="tibyan-chat-bubble">
-                  {!!message.content && message.content.split("\\n").map((line, lineIndex) => <p key={lineIndex}>{line || "\\u00a0"}</p>)}
+                  {!!message.content && message.content.split("\n").map((line, lineIndex) => <p key={lineIndex}>{line || "\u00a0"}</p>)}
                   {!!message.attachments?.length && <div className="tibyan-chat-file-chips">{message.attachments.map((file, i) => <span key={`${file.name}-${i}`}>{file.mimeType?.startsWith("image/") ? "🖼️" : "📄"} {file.name}</span>)}</div>}
                 </div>
               </div>
@@ -1153,22 +1103,23 @@ ${TIBYAN_AI_CLOSING_MESSAGE}`;
 
           <div className="tibyan-chat-quick" aria-label="أسئلة مقترحة">
             {quickQuestions.map((item) => (
-              <button key={item} type="button" disabled={loading || streaming} onClick={(event) => sendMessage(event, item)}>{item}</button>
+              <button key={item} type="button" disabled={loading || streaming || readingFiles} onClick={(event) => sendMessage(event, item)}>{item}</button>
             ))}
           </div>
 
-          <input ref={fileInputRef} className="tibyan-chat-hidden-file" type="file" accept="image/*,application/pdf,text/plain" multiple onChange={(event) => { void addTibyanFiles(event.target.files); event.target.value = ""; }} />
+          <input ref={fileInputRef} className="tibyan-chat-hidden-file" type="file" accept="image/*,application/pdf,text/plain" multiple disabled={loading || streaming || readingFiles} onChange={(event) => { void addTibyanFiles(event.target.files); event.target.value = ""; }} />
+          {readingFiles && <div role="status">جارٍ تجهيز المرفقات…</div>}
           {fileError && <div className="tibyan-chat-error">{fileError}</div>}
           {!!selectedFiles.length && <div className="tibyan-chat-selected-files">{selectedFiles.map((file, i) => <span key={`${file.name}-${i}`}>{file.mimeType.startsWith("image/") ? "🖼️" : "📄"} {file.name}<button type="button" onClick={() => setSelectedFiles((items) => items.filter((_, index) => index !== i))}>×</button></span>)}</div>}
           <form className="tibyan-chat-composer" onSubmit={sendMessage}>
-            <button type="button" className="tibyan-chat-attach" onClick={() => fileInputRef.current?.click()} disabled={loading || streaming} aria-label="إرفاق صورة أو ملف" title="إرفاق صورة أو ملف">📎</button>
-            <button type="button" className="tibyan-chat-attach" onClick={() => { void requestTibyanCamera("environment"); }} disabled={loading || streaming} aria-label="فتح الكاميرا" title="فتح الكاميرا">📷</button>
+            <button type="button" className="tibyan-chat-attach" onClick={() => fileInputRef.current?.click()} disabled={loading || streaming || readingFiles} aria-label="إرفاق صورة أو ملف" title="إرفاق صورة أو ملف">📎</button>
+            <button type="button" className="tibyan-chat-attach" onClick={() => { void requestTibyanCamera("environment"); }} disabled={loading || streaming || readingFiles} aria-label="فتح الكاميرا" title="فتح الكاميرا">📷</button>
             <textarea
               ref={inputRef}
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   sendMessage(event);
                 }
@@ -1178,11 +1129,11 @@ ${TIBYAN_AI_CLOSING_MESSAGE}`;
               maxLength={1500}
               disabled={streaming}
             />
-            <button type="submit" disabled={(!input.trim() && !selectedFiles.length) || loading || streaming} aria-label="إرسال الرسالة"><SendIcon /></button>
+            <button type="submit" disabled={(!input.trim() && !selectedFiles.length) || loading || streaming || readingFiles} aria-label="إرسال الرسالة"><SendIcon /></button>
           </form>
           {cameraOpen && (
             <div className="tibyan-chat-camera-backdrop" role="dialog" aria-modal="true" aria-label="كاميرا مساعد تبيان">
-              <section className="tibyan-chat-camera-dialog">
+              <section className="tibyan-chat-camera-dialog" ref={cameraDialogRef}>
                 <header><strong>التقاط صورة</strong><button type="button" onClick={closeTibyanCamera} aria-label="إغلاق الكاميرا">×</button></header>
                 {cameraError ? <div className="tibyan-chat-camera-error">{cameraError}</div> : <><video ref={videoRef} autoPlay playsInline muted />{!cameraStream && <div className="tibyan-chat-camera-error">جارٍ فتح الكاميرا…</div>}</>}
                 <footer>
@@ -1209,8 +1160,6 @@ ${TIBYAN_AI_CLOSING_MESSAGE}`;
       <style>{`
 
         
-          50%{transform:translateY(-1.4px) rotate(.6deg)}
-        }
 
         .home-nav-icon.ai.tibyan-ai-inline-trigger{width:50px!important;height:50px!important;min-width:50px!important;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;overflow:visible!important}
         .home-nav-icon.ai.tibyan-ai-inline-trigger::before,.home-nav-icon.ai.tibyan-ai-inline-trigger::after{content:none!important;display:none!important}

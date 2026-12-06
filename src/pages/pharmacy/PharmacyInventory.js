@@ -20,6 +20,7 @@ import {
   formatCurrency,
   formatDate,
   getInventoryStatus,
+  csvCell,
 } from '../../pharmacy/pharmacyData.js';
 
 const emptyForm = {
@@ -46,7 +47,7 @@ function exportInventory(items) {
     ['الدواء', 'المادة الفعالة', 'الكمية', 'الحد الأدنى', 'سعر البيع', 'الصلاحية', 'الحالة'],
     ...items.map((item) => [item.name, item.scientificName, item.quantity, item.minQuantity, item.salePrice, item.expiry, getInventoryStatus(item.status).label]),
   ];
-  const csv = `\uFEFF${rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\n')}`;
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\n')}`;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

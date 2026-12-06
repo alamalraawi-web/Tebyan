@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import TibyanHeader, { TibyanLogo } from "./TibyanHeader";
-import { getCurrentUser, logout as logoutAuth, updateCurrentUser } from "../auth/authStore.js";
+import { getCurrentUser, logout as logoutAuth, normalizeDigits, updateCurrentUser } from "../auth/authStore.js";
 import { supabase } from "../lib/supabaseClient.js";
+import { businessDate } from "../lib/businessDate.js";
 import {
   cacheUserPreferences,
+  getUserPreferencesErrorMessage,
   loadCurrentUserPreferences,
   patchCurrentUserPreferences,
   readCachedUserPreferences,
   saveCurrentUserPreferences,
 } from "../lib/userPreferences.js";
+import { getProfileMediaUrl, getProfileMediaErrorMessage, uploadProfileMedia, removeProfileMedia } from "../lib/profileMedia.js";
 
 const DEFAULT_PROFILE = {
   fullName: "",
@@ -160,7 +163,8 @@ const TEXT = {
     version: "الإصدار",
     versionValue: "1.0.0",
     aboutBody: "تبيان تجربة صحية رقمية موحدة تجمع خدماتك في واجهة واضحة وآمنة.",
-    saved: "يُحفظ تلقائيًا",
+    saved: "تم حفظ التغييرات.",
+    saving: "جارٍ حفظ التغييرات…",
     close: "إغلاق الإعدادات",
     open: "فتح إعدادات تبيان",
   },
@@ -187,7 +191,7 @@ const TEXT = {
     phonePlaceholder: "Example: 777000000",
     emailPlaceholder: "name@example.com",
     cityPlaceholder: "City",
-    profileHint: "Profile changes are saved automatically on this device.",
+    profileHint: "Profile changes are saved automatically to your Tibyan account.",
     imageError: "Could not read the image. Try another image.",
     language: "Language", languageSub: "Choose Tibyan interface language",
     appearance: "Appearance", appearanceSub: "Light and dark mode",
@@ -201,13 +205,13 @@ const TEXT = {
     notificationsEnabled: "Tibyan notifications", appointmentReminders: "Appointments & consultations reminders",
     reportNotifications: "Report-ready alerts", pharmacyNotifications: "Pharmacy & order alerts",
     lockOnBackground: "Protect app when inactive", hideSensitivePreview: "Hide sensitive previews",
-    privacyHint: "Privacy preferences are saved locally and exposed to Tibyan components.",
+    privacyHint: "Privacy preferences are saved to your account and applied across Tibyan.",
     largeText: "Larger text", highContrast: "Higher contrast", reducedMotion: "Reduce motion & effects",
     dataSaver: "Data saver", autoSync: "Automatic sync", resetSettings: "Restore default settings",
     dataHint: "Restoring settings does not delete your account, reports or current conversation.",
     appName: "Tibyan", appTagline: "Your health, clearer", version: "Version", versionValue: "1.0.0",
     aboutBody: "Tibyan is a unified digital health experience that brings your services together in a clear and secure interface.",
-    saved: "Saved automatically", close: "Close settings", open: "Open Tibyan settings",
+    saving: "Saving changes…", saved: "Saved automatically", close: "Close settings", open: "Open Tibyan settings",
   },
   fr: {
     settings: "Paramètres Tibyan", settingsSubtitle: "Personnel, sûr et confortable",
@@ -232,7 +236,7 @@ const TEXT = {
     phonePlaceholder: "Exemple : 777000000",
     emailPlaceholder: "name@example.com",
     cityPlaceholder: "Ville",
-    profileHint: "Les modifications du profil sont enregistrées automatiquement sur cet appareil.",
+    profileHint: "Les modifications du profil sont enregistrées automatiquement dans votre compte Tibyan.",
     imageError: "Impossible de lire l’image. Essayez-en une autre.",
     language: "Langue", languageSub: "Choisissez la langue de l’interface Tibyan",
     appearance: "Apparence", appearanceSub: "Mode clair et sombre",
@@ -246,13 +250,13 @@ const TEXT = {
     notificationsEnabled: "Notifications Tibyan", appointmentReminders: "Rappels des rendez-vous",
     reportNotifications: "Alertes de rapports prêts", pharmacyNotifications: "Alertes pharmacie et commandes",
     lockOnBackground: "Protéger l’application en arrière-plan", hideSensitivePreview: "Masquer les aperçus sensibles",
-    privacyHint: "Les préférences de confidentialité sont enregistrées localement.",
+    privacyHint: "Les préférences de confidentialité sont enregistrées dans votre compte Tibyan.",
     largeText: "Texte plus grand", highContrast: "Contraste renforcé", reducedMotion: "Réduire les animations",
     dataSaver: "Économie de données", autoSync: "Synchronisation automatique", resetSettings: "Réinitialiser les paramètres",
     dataHint: "La réinitialisation ne supprime pas votre compte, vos rapports ou la conversation actuelle.",
     appName: "Tibyan", appTagline: "Votre santé, plus claire", version: "Version", versionValue: "1.0.0",
     aboutBody: "Tibyan réunit vos services de santé dans une expérience numérique claire et sécurisée.",
-    saved: "Enregistré automatiquement", close: "Fermer les paramètres", open: "Ouvrir les paramètres Tibyan",
+    saving: "Enregistrement…", saved: "Enregistré automatiquement", close: "Fermer les paramètres", open: "Ouvrir les paramètres Tibyan",
   },
   es: {
     settings: "Ajustes de Tibyan", settingsSubtitle: "Personal, seguro y cómodo",
@@ -277,7 +281,7 @@ const TEXT = {
     phonePlaceholder: "Ejemplo: 777000000",
     emailPlaceholder: "name@example.com",
     cityPlaceholder: "Ciudad",
-    profileHint: "Los cambios del perfil se guardan automáticamente en este dispositivo.",
+    profileHint: "Los cambios del perfil se guardan automáticamente en tu cuenta de Tibyan.",
     imageError: "No se pudo leer la imagen. Prueba con otra.",
     language: "Idioma", languageSub: "Elige el idioma de la interfaz",
     appearance: "Apariencia", appearanceSub: "Modo claro y oscuro",
@@ -291,13 +295,13 @@ const TEXT = {
     notificationsEnabled: "Notificaciones de Tibyan", appointmentReminders: "Recordatorios de citas",
     reportNotifications: "Avisos de informes listos", pharmacyNotifications: "Avisos de farmacia y pedidos",
     lockOnBackground: "Proteger la app al dejarla", hideSensitivePreview: "Ocultar vistas sensibles",
-    privacyHint: "Las preferencias de privacidad se guardan localmente.",
+    privacyHint: "Las preferencias de privacidad se guardan en tu cuenta de Tibyan.",
     largeText: "Texto más grande", highContrast: "Mayor contraste", reducedMotion: "Reducir movimiento",
     dataSaver: "Ahorro de datos", autoSync: "Sincronización automática", resetSettings: "Restablecer ajustes",
     dataHint: "Restablecer los ajustes no elimina tu cuenta, informes ni la conversación actual.",
     appName: "Tibyan", appTagline: "Tu salud, más clara", version: "Versión", versionValue: "1.0.0",
     aboutBody: "Tibyan reúne tus servicios de salud en una experiencia digital clara y segura.",
-    saved: "Guardado automáticamente", close: "Cerrar ajustes", open: "Abrir ajustes de Tibyan",
+    saving: "Guardando cambios…", saved: "Guardado automáticamente", close: "Cerrar ajustes", open: "Abrir ajustes de Tibyan",
   },
   de: {
     settings: "Tibyan Einstellungen", settingsSubtitle: "Persönlich, sicher und komfortabel",
@@ -322,7 +326,7 @@ const TEXT = {
     phonePlaceholder: "Beispiel: 777000000",
     emailPlaceholder: "name@example.com",
     cityPlaceholder: "Stadt",
-    profileHint: "Profiländerungen werden automatisch auf diesem Gerät gespeichert.",
+    profileHint: "Profiländerungen werden automatisch in deinem Tibyan-Konto gespeichert.",
     imageError: "Bild konnte nicht gelesen werden. Bitte ein anderes Bild wählen.",
     language: "Sprache", languageSub: "Sprache der Tibyan-Oberfläche wählen",
     appearance: "Darstellung", appearanceSub: "Heller und dunkler Modus",
@@ -336,13 +340,13 @@ const TEXT = {
     notificationsEnabled: "Tibyan-Benachrichtigungen", appointmentReminders: "Termin-Erinnerungen",
     reportNotifications: "Hinweise bei fertigen Berichten", pharmacyNotifications: "Apotheken- und Bestellhinweise",
     lockOnBackground: "App bei Inaktivität schützen", hideSensitivePreview: "Sensible Vorschauen ausblenden",
-    privacyHint: "Datenschutzeinstellungen werden lokal gespeichert.",
+    privacyHint: "Datenschutzeinstellungen werden in deinem Tibyan-Konto gespeichert.",
     largeText: "Größere Schrift", highContrast: "Höherer Kontrast", reducedMotion: "Bewegung reduzieren",
     dataSaver: "Datensparmodus", autoSync: "Automatische Synchronisierung", resetSettings: "Standardeinstellungen wiederherstellen",
     dataHint: "Das Zurücksetzen löscht weder Konto noch Berichte oder die aktuelle Unterhaltung.",
     appName: "Tibyan", appTagline: "Gesundheit klarer", version: "Version", versionValue: "1.0.0",
     aboutBody: "Tibyan bündelt Ihre Gesundheitsdienste in einer klaren und sicheren digitalen Umgebung.",
-    saved: "Automatisch gespeichert", close: "Einstellungen schließen", open: "Tibyan Einstellungen öffnen",
+    saving: "Änderungen werden gespeichert…", saved: "Automatisch gespeichert", close: "Einstellungen schließen", open: "Tibyan Einstellungen öffnen",
   },
   tr: {
     settings: "Tibyan Ayarları", settingsSubtitle: "Kişisel, güvenli ve rahat",
@@ -367,7 +371,7 @@ const TEXT = {
     phonePlaceholder: "Örnek: 777000000",
     emailPlaceholder: "name@example.com",
     cityPlaceholder: "Şehir",
-    profileHint: "Profil değişiklikleri bu cihazda otomatik olarak kaydedilir.",
+    profileHint: "Profil değişiklikleri Tibyan hesabınıza otomatik olarak kaydedilir.",
     imageError: "Görsel okunamadı. Başka bir görsel deneyin.",
     language: "Dil", languageSub: "Tibyan arayüz dilini seçin",
     appearance: "Görünüm", appearanceSub: "Açık ve koyu mod",
@@ -381,13 +385,13 @@ const TEXT = {
     notificationsEnabled: "Tibyan bildirimleri", appointmentReminders: "Randevu hatırlatmaları",
     reportNotifications: "Rapor hazır bildirimleri", pharmacyNotifications: "Eczane ve sipariş bildirimleri",
     lockOnBackground: "Uygulamadan ayrılınca koru", hideSensitivePreview: "Hassas önizlemeleri gizle",
-    privacyHint: "Gizlilik tercihleri cihazda yerel olarak saklanır.",
+    privacyHint: "Gizlilik tercihleri Tibyan hesabınıza kaydedilir.",
     largeText: "Büyük metin", highContrast: "Yüksek kontrast", reducedMotion: "Hareketi azalt",
     dataSaver: "Veri tasarrufu", autoSync: "Otomatik senkronizasyon", resetSettings: "Varsayılan ayarlara dön",
     dataHint: "Ayarları sıfırlamak hesabınızı, raporlarınızı veya mevcut konuşmayı silmez.",
     appName: "Tibyan", appTagline: "Sağlığınız daha net", version: "Sürüm", versionValue: "1.0.0",
     aboutBody: "Tibyan sağlık hizmetlerinizi açık ve güvenli bir dijital deneyimde birleştirir.",
-    saved: "Otomatik kaydedilir", close: "Ayarları kapat", open: "Tibyan ayarlarını aç",
+    saving: "Değişiklikler kaydediliyor…", saved: "Otomatik kaydedilir", close: "Ayarları kapat", open: "Tibyan ayarlarını aç",
   },
   zh: {
     settings: "Tibyan 设置", settingsSubtitle: "个性、安全、舒适",
@@ -412,7 +416,7 @@ const TEXT = {
     phonePlaceholder: "示例：777000000",
     emailPlaceholder: "name@example.com",
     cityPlaceholder: "城市",
-    profileHint: "个人资料更改会自动保存在此设备上。",
+    profileHint: "个人资料更改会自动保存到您的 Tibyan 帐户。",
     imageError: "无法读取图片，请尝试其他图片。",
     language: "语言", languageSub: "选择 Tibyan 界面语言",
     appearance: "外观", appearanceSub: "浅色与深色模式",
@@ -426,13 +430,13 @@ const TEXT = {
     notificationsEnabled: "Tibyan 通知", appointmentReminders: "预约与咨询提醒",
     reportNotifications: "报告就绪提醒", pharmacyNotifications: "药房与订单提醒",
     lockOnBackground: "离开应用时保护", hideSensitivePreview: "隐藏敏感预览",
-    privacyHint: "隐私偏好会保存在本机，并提供给 Tibyan 其他组件使用。",
+    privacyHint: "隐私偏好会保存到您的 Tibyan 帐户，并应用于各个组件。",
     largeText: "放大文字", highContrast: "增强对比度", reducedMotion: "减少动画效果",
     dataSaver: "省流模式", autoSync: "自动同步", resetSettings: "恢复默认设置",
     dataHint: "恢复设置不会删除您的账户、报告或当前对话。",
     appName: "Tibyan", appTagline: "健康更清晰", version: "版本", versionValue: "1.0.0",
     aboutBody: "Tibyan 将您的健康服务整合到清晰、安全的数字体验中。",
-    saved: "自动保存", close: "关闭设置", open: "打开 Tibyan 设置",
+    saving: "正在保存更改…", saved: "自动保存", close: "关闭设置", open: "打开 Tibyan 设置",
   },
 };
 
@@ -447,47 +451,33 @@ function loadProfile() {
   return { ...DEFAULT_PROFILE };
 }
 
-async function signedAvatarUrl(path) {
-  if (!path) return "";
-  const { data, error } = await supabase.storage.from("avatars").createSignedUrl(path, 60 * 60);
-  if (error) return "";
-  return data?.signedUrl || "";
+function profileSaveError(error) {
+  if (error?.code === "PROFILE_VALIDATION") return error.message;
+  if (error?.message === "SESSION_CHANGED" || error?.code === "SESSION_CHANGED" || error?.message === "NO_SESSION") return "تغيّرت جلسة الحساب. أعد فتح الإعدادات بعد تسجيل الدخول.";
+  if (error?.code === "PROFILE_SAVE_UNCONFIRMED") return "تعذر تأكيد حفظ التغيير في حسابك. لم تُستبدل البيانات المعروضة؛ أعد المحاولة أو تواصل مع إدارة تبيان.";
+  return "تعذر حفظ بيانات الحساب. تحقق من القيم والاتصال ثم أعد المحاولة؛ ما زالت تعديلاتك ظاهرة هنا.";
 }
 
-function dataUrlToBlob(dataUrl) {
-  const [head, body] = String(dataUrl || "").split(",");
-  const mime = /data:([^;]+)/.exec(head || "")?.[1] || "image/jpeg";
-  const binary = atob(body || "");
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return new Blob([bytes], { type: mime });
+function profileChanges(profile) {
+  const invalid = (message) => { const error = new Error(message); error.code = "PROFILE_VALIDATION"; throw error; };
+  const fullName = String(profile.fullName || "").trim();
+  const phone = normalizeDigits(String(profile.phone || "")).replace(/[\s()\-]/g, "");
+  const city = String(profile.city || "").trim();
+  const birthDate = String(profile.birthDate || "");
+  const gender = String(profile.gender || "");
+  if (!fullName || fullName.length > 120) invalid("اكتب الاسم كاملًا، بما لا يتجاوز 120 حرفًا.");
+  if (phone && !/^\+?\d{7,15}$/.test(phone)) invalid("اكتب رقم هاتف صالحًا من 7 إلى 15 رقمًا، أو اترك الحقل فارغًا.");
+  if (city.length > 120) invalid("اسم المدينة أطول من المسموح. استخدم 120 حرفًا أو أقل.");
+  if (birthDate && (businessDate(birthDate) !== birthDate || birthDate > businessDate())) invalid("اختر تاريخ ميلاد صحيحًا لا يقع في المستقبل.");
+  if (!["", "male", "female"].includes(gender)) invalid("اختر قيمة صحيحة لحقل الجنس.");
+  return { fullName, phone, city, birthDate: birthDate || null, gender };
 }
 
-function resizeProfileImage(file, maxWidth, maxHeight, quality = 0.82) {
-  return new Promise((resolve, reject) => {
-    if (!file || !file.type?.startsWith("image/")) return reject(new Error("invalid-image"));
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onload = () => {
-      const image = new Image();
-      image.onerror = reject;
-      image.onload = () => {
-        const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
-        const width = Math.max(1, Math.round(image.width * scale));
-        const height = Math.max(1, Math.round(image.height * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(image, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/jpeg", quality));
-      };
-      image.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
+function mediaCommitError(code = "PROFILE_MEDIA_SAVE_UNCONFIRMED") {
+  const error = new Error(code);
+  error.code = code;
+  return error;
 }
-
 
 function UserIcon(props) { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}><circle cx="12" cy="7" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></svg>; }
 function CameraIcon(props) { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" {...props}><path d="M4 8h3l1.5-2h7L17 8h3v10H4V8Z"/><circle cx="12" cy="13" r="3.5"/></svg>; }
@@ -523,6 +513,7 @@ function SettingSwitch({ checked, disabled = false, onChange, label, description
         className={`tibyan-switch ${checked ? "on" : ""}`}
         role="switch"
         aria-checked={checked}
+        aria-label={label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
       >
@@ -540,267 +531,526 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
   const navigate = useNavigate();
   const [activePanel, setActivePanel] = useState(null);
   const [profileMessage, setProfileMessage] = useState("");
+  const [messageIsError, setMessageIsError] = useState(false);
   const [settings, setSettings] = useState(loadSettings);
   const [profile, setProfile] = useState(loadProfile);
   const [loadingAccount, setLoadingAccount] = useState(true);
+  const [profileReady, setProfileReady] = useState(false);
+  const [accountLoadError, setAccountLoadError] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [mediaBusy, setMediaBusy] = useState({ avatar: false, cover: false });
+  const [mediaErrors, setMediaErrors] = useState({ avatar: "", cover: "" });
+  const [mediaDisplayFailed, setMediaDisplayFailed] = useState({ avatar: false, cover: false });
   const [languageStatus, setLanguageStatus] = useState("");
   const [languageProgress, setLanguageProgress] = useState(0);
+  const mountedRef = useRef(true);
+  const accountRef = useRef(getCurrentUser()?.id || "");
+  const profileReadyRef = useRef(false);
+  const loadAccountRef = useRef(null);
+  const logoutRef = useRef(false);
+  const retryRef = useRef(false);
+  const mediaBusyRef = useRef({ avatar: false, cover: false });
+  const mediaRetryRef = useRef({ avatar: null, cover: null });
+  const mediaRefreshRef = useRef({ avatar: 0, cover: 0 });
+  const languageRequestRef = useRef(0);
+  const profileDraftRef = useRef({ ...DEFAULT_PROFILE });
+  const pendingProfileRef = useRef(null);
+  const profileFlightRef = useRef(null);
+  const accountSaveStatesRef = useRef(new Map());
+  const settingsPendingRef = useRef(null);
+  const settingsErrorRef = useRef(null);
+  const profileTimerRef = useRef(null);
+  const profileVersionRef = useRef(0);
+  const settingsVersionRef = useRef(0);
+  const settingsSnapshotRef = useRef(settings);
+  const saveQueueRef = useRef(Promise.resolve());
+  const settingsQueueRef = useRef(Promise.resolve());
+  const pendingWritesRef = useRef(0);
+  const imageVersionRef = useRef({ avatar: 0, cover: 0 });
 
-  const publishSettings = (nextSettings, persist = true, patch = null) => {
-    const user = getCurrentUser();
-    if (!user?.id) {
-      setProfileMessage("يجب تسجيل الدخول لحفظ تفضيلات الحساب.");
-      return;
-    }
-
-    cacheUserPreferences(user.id, nextSettings, { dispatch: true });
-
-    if (persist) {
-      const saveTask = patch
-        ? patchCurrentUserPreferences(patch)
-        : saveCurrentUserPreferences(nextSettings);
-      void saveTask.catch((error) => {
-        setProfileMessage("تعذر حفظ الإعدادات في حسابك: " + (error?.message || "تحقق من الاتصال"));
-      });
-    }
+  const sameAccount = (userId) => Boolean(userId && getCurrentUser()?.id === userId);
+  const showMessage = (message, isError = false) => {
+    if (!mountedRef.current) return;
+    setMessageIsError(isError);
+    setProfileMessage(message);
+  };
+  const setProfileSnapshot = (next) => {
+    profileDraftRef.current = next;
+    if (mountedRef.current) setProfile(next);
+  };
+  const enqueueAccountSave = (userId, action, scope = "profile") => {
+    pendingWritesRef.current += 1;
+    const entry = { userId, status: "pending", error: null, promise: null };
+    const task = saveQueueRef.current.catch(() => {}).then(async () => {
+      if (!sameAccount(userId)) throw new Error("SESSION_CHANGED");
+      return action();
+    }).then((result) => {
+      entry.status = "fulfilled";
+      return result;
+    }, (error) => {
+      entry.status = "rejected";
+      entry.error = error;
+      throw error;
+    }).finally(() => { pendingWritesRef.current -= 1; });
+    entry.promise = task;
+    accountSaveStatesRef.current.set(scope, entry);
+    // Keep the serialization chain usable while retaining the raw outcome for logout.
+    saveQueueRef.current = task.catch(() => {});
+    return task;
   };
 
-  const publishProfile = async (nextProfile, persist = true) => {
-    const storedProfile = { ...nextProfile, name: nextProfile.fullName };
-    if (typeof window !== "undefined") {
-      window.__TIBYAN_PROFILE__ = storedProfile;
-      window.dispatchEvent(new CustomEvent("tibyan:profile-changed", { detail: storedProfile }));
-    }
-
-    if (persist) {
-      try {
-        await updateCurrentUser({
-          fullName: nextProfile.fullName,
-          phone: nextProfile.phone,
-          city: nextProfile.city,
-          birthDate: nextProfile.birthDate,
-          gender: nextProfile.gender,
-        });
-      } catch (error) {
-        setProfileMessage("تعذر حفظ الملف الشخصي: " + (error?.message || "تحقق من الاتصال"));
+  const publishSettings = (nextSettings, persist = true, patch = null) => {
+    const userId = getCurrentUser()?.id;
+    if (!userId) { showMessage("يجب تسجيل الدخول لحفظ تفضيلات الحساب.", true); return Promise.resolve(); }
+    settingsSnapshotRef.current = nextSettings;
+    cacheUserPreferences(userId, nextSettings, { dispatch: true });
+    if (!persist) return Promise.resolve(nextSettings);
+    const version = ++settingsVersionRef.current;
+    const entry = { userId, version, settings: nextSettings, status: "pending", promise: null };
+    settingsPendingRef.current = entry;
+    showMessage((TEXT[nextSettings.language] || TEXT.ar).saving);
+    const task = settingsQueueRef.current.catch(() => {}).then(async () => {
+      if (!sameAccount(userId)) throw new Error("SESSION_CHANGED");
+      // A failed earlier patch is included in the newest complete draft on retry.
+      entry.fullSave = !patch || settingsErrorRef.current?.userId === userId;
+      return entry.fullSave ? saveCurrentUserPreferences(nextSettings, userId) : patchCurrentUserPreferences(patch, userId);
+    }).then((saved) => {
+      entry.status = "fulfilled";
+      if (!sameAccount(userId)) return saved;
+      if (entry.fullSave) settingsErrorRef.current = null;
+      if (version === settingsVersionRef.current) {
+        if (settingsPendingRef.current === entry) settingsPendingRef.current = null;
+        settingsSnapshotRef.current = saved;
+        if (mountedRef.current) setSettings(saved);
+        showMessage((TEXT[saved.language] || TEXT.ar).saved);
+      } else {
+        cacheUserPreferences(userId, settingsSnapshotRef.current, { dispatch: true });
       }
+      return saved;
+    }, (error) => {
+      entry.status = "rejected";
+      if (sameAccount(userId)) {
+        settingsErrorRef.current = { userId, error };
+        showMessage(getUserPreferencesErrorMessage(error), true);
+      }
+      throw error;
+    });
+    entry.promise = task;
+    settingsQueueRef.current = task.catch(() => {});
+    return task;
+  };
+
+  const flushSettingsSave = (userId) => {
+    const pending = settingsPendingRef.current;
+    if (!pending || pending.userId !== userId) return Promise.resolve();
+    if (!sameAccount(userId)) return Promise.reject(new Error("SESSION_CHANGED"));
+    if (pending.status === "pending") return pending.promise;
+    return publishSettings(pending.settings, true);
+  };
+
+  const publishProfile = async (nextProfile, persist = true, expectedUserId = getCurrentUser()?.id) => {
+    if (!sameAccount(expectedUserId)) throw new Error("SESSION_CHANGED");
+    let confirmedProfile = nextProfile;
+    if (persist) {
+      const changes = profileChanges(nextProfile);
+      const savedUser = await updateCurrentUser(changes, expectedUserId);
+      if (Object.keys(changes).some(key => String(savedUser?.[key] ?? "") !== String(changes[key] ?? ""))) throw mediaCommitError("PROFILE_SAVE_UNCONFIRMED");
+      confirmedProfile = { ...nextProfile, ...changes, birthDate: changes.birthDate || "" };
+    }
+    if (!sameAccount(expectedUserId)) throw new Error("SESSION_CHANGED");
+    // Never publish an older text snapshot over a newer edit made while saving.
+    const visibleProfile = persist && pendingProfileRef.current?.profile !== nextProfile ? profileDraftRef.current : confirmedProfile;
+    const storedProfile = { ...visibleProfile, name: visibleProfile.fullName };
+    window.__TIBYAN_PROFILE__ = storedProfile;
+    window.dispatchEvent(new CustomEvent("tibyan:profile-changed", { detail: storedProfile }));
+    return confirmedProfile;
+  };
+
+  const flushProfileSave = () => {
+    window.clearTimeout(profileTimerRef.current);
+    profileTimerRef.current = null;
+    const pending = pendingProfileRef.current;
+    if (!pending) return Promise.resolve();
+    if (!sameAccount(pending.userId)) return Promise.reject(new Error("SESSION_CHANGED"));
+    if (profileFlightRef.current?.pending === pending) return profileFlightRef.current.promise;
+    showMessage((TEXT[settingsSnapshotRef.current.language] || TEXT.ar).saving);
+    const promise = enqueueAccountSave(pending.userId, () => publishProfile(pending.profile, true, pending.userId))
+      .then((saved) => {
+        // Do not discard a newer edit made while this draft was being saved.
+        if (pendingProfileRef.current === pending) {
+          pendingProfileRef.current = null;
+          if (sameAccount(pending.userId)) setProfileSnapshot({ ...profileDraftRef.current, ...saved, avatar: profileDraftRef.current.avatar, cover: profileDraftRef.current.cover });
+        }
+        if (sameAccount(pending.userId) && pending.version === profileVersionRef.current) showMessage((TEXT[settingsSnapshotRef.current.language] || TEXT.ar).saved);
+      })
+      .catch((error) => {
+        // The latest draft remains available for retry instead of being lost on failure.
+        if (sameAccount(pending.userId)) showMessage(profileSaveError(error), true);
+        throw error;
+      })
+      .finally(() => {
+        if (profileFlightRef.current?.promise === promise) profileFlightRef.current = null;
+      });
+    profileFlightRef.current = { pending, promise };
+    return promise;
+  };
+
+  const refreshProfileMedia = async (key, expectedUserId = accountRef.current) => {
+    const pathKey = key === "cover" ? "coverPath" : "avatarPath";
+    const path = profileDraftRef.current[pathKey];
+    if (!path || !sameAccount(expectedUserId) || mediaBusyRef.current[key] || logoutRef.current) return;
+    const version = imageVersionRef.current[key];
+    const request = ++mediaRefreshRef.current[key];
+    const isCurrent = () => mountedRef.current && sameAccount(expectedUserId) && imageVersionRef.current[key] === version && mediaRefreshRef.current[key] === request && profileDraftRef.current[pathKey] === path && !mediaBusyRef.current[key];
+    try {
+      const url = await getProfileMediaUrl(path, { userId: expectedUserId });
+      if (!isCurrent()) return;
+      const next = { ...profileDraftRef.current, [key]: url };
+      setProfileSnapshot(next);
+      if (pendingProfileRef.current) pendingProfileRef.current.profile = next;
+      setMediaDisplayFailed(previous => ({ ...previous, [key]: false }));
+      if (!mediaRetryRef.current[key] || mediaRetryRef.current[key].type === "refresh") {
+        mediaRetryRef.current[key] = null;
+        setMediaErrors(previous => ({ ...previous, [key]: "" }));
+      }
+      await publishProfile(next, false, expectedUserId);
+    } catch (error) {
+      if (!isCurrent() || (mediaRetryRef.current[key] && mediaRetryRef.current[key].type !== "refresh")) return;
+      mediaRetryRef.current[key] = { type: "refresh", userId: expectedUserId };
+      setMediaErrors(previous => ({ ...previous, [key]: getProfileMediaErrorMessage(error) }));
     }
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
     let requestId = 0;
 
     async function loadAccount() {
       const user = getCurrentUser();
-      const currentRequest = ++requestId;
-      profileEdit.current = false;
-      setLoadingAccount(true);
-      setProfileMessage("");
-      setProfile({ ...DEFAULT_PROFILE });
-      setSettings(readCachedUserPreferences(user?.id));
-
-      if (!user?.id) {
-        if (!cancelled) setLoadingAccount(false);
-        return;
+      const userId = user?.id || "";
+      const changedAccount = accountRef.current !== userId;
+      accountRef.current = userId;
+      if (changedAccount) {
+        window.clearTimeout(profileTimerRef.current);
+        pendingProfileRef.current = null;
+        profileFlightRef.current = null;
+        accountSaveStatesRef.current.clear();
+        settingsPendingRef.current = null;
+        settingsErrorRef.current = null;
+        profileVersionRef.current += 1;
+        settingsVersionRef.current += 1;
+        imageVersionRef.current.avatar += 1;
+        imageVersionRef.current.cover += 1;
+        languageRequestRef.current += 1;
+        profileReadyRef.current = false;
+        mediaRetryRef.current = { avatar: null, cover: null };
+        mediaBusyRef.current = { avatar: false, cover: false };
+        setProfileReady(false);
+        setMediaBusy({ avatar: false, cover: false });
+        setMediaErrors({ avatar: "", cover: "" });
+        setMediaDisplayFailed({ avatar: false, cover: false });
+        setLanguageStatus("");
+        setProfileSnapshot({ ...DEFAULT_PROFILE });
       }
+      const currentRequest = ++requestId;
+      const profileVersion = profileVersionRef.current;
+      const settingsVersion = settingsVersionRef.current;
+      const isCurrent = () => !cancelled && currentRequest === requestId && sameAccount(userId);
+      setLoadingAccount(true);
+      setAccountLoadError("");
+      if (!pendingProfileRef.current && !settingsPendingRef.current) showMessage("");
+      if (!settingsPendingRef.current) {
+        const cached = readCachedUserPreferences(userId);
+        settingsSnapshotRef.current = cached;
+        setSettings(cached);
+      }
+      if (!userId) { if (!cancelled) setLoadingAccount(false); return; }
 
       try {
-        const [nextSettings, profileResult] = await Promise.all([
-          loadCurrentUserPreferences(),
-          supabase.from("profiles").select("id,full_name,phone,birth_date,gender,city,avatar_path,cover_path,metadata").eq("id", user.id).single(),
+        const [preferencesResult, profileResult] = await Promise.allSettled([
+          loadCurrentUserPreferences({ throwOnError: true }),
+          supabase.from("profiles").select("id,full_name,phone,birth_date,gender,city,avatar_path,cover_path,metadata").eq("id", userId).single(),
         ]);
-        const { data: profileRow, error: profileError } = profileResult;
-        if (profileError) throw profileError;
-        const [avatar, cover] = await Promise.all([
-          signedAvatarUrl(profileRow?.avatar_path),
-          signedAvatarUrl(profileRow?.cover_path),
-        ]);
-        const nextProfile = {
-          ...DEFAULT_PROFILE,
-          fullName: profileRow?.full_name || user.fullName || "",
-          phone: profileRow?.phone || user.phone || "",
-          email: profileRow?.metadata?.contact_email || user.email || "",
-          city: profileRow?.city || user.city || "",
-          birthDate: profileRow?.birth_date || user.birthDate || "",
-          gender: profileRow?.gender || user.gender || "",
-          avatar,
-          cover,
-          avatarPath: profileRow?.avatar_path || "",
-          coverPath: profileRow?.cover_path || "",
-        };
+        if (!isCurrent()) return;
+        const messages = [];
+        if (preferencesResult.status === "fulfilled") {
+          if (settingsVersion === settingsVersionRef.current && !settingsPendingRef.current) {
+            const nextSettings = preferencesResult.value;
+            setSettings(nextSettings);
+            void publishSettings(nextSettings, false);
+          }
+        } else messages.push("تعذر تحميل تفضيلات الحساب. قد تكون القيم المعروضة آخر نسخة محفوظة على هذا الجهاز.");
 
-        if (
-          !cancelled &&
-          currentRequest === requestId &&
-          getCurrentUser()?.id === user.id
-        ) {
-          setSettings(nextSettings);
-          setProfile(nextProfile);
-          publishSettings(nextSettings, false);
-          publishProfile(nextProfile, false);
+        const profileRow = profileResult.status === "fulfilled" && !profileResult.value.error ? profileResult.value.data : null;
+        if (!profileRow || profileRow.id !== userId) {
+          messages.push("تعذر تحميل بيانات الملف الشخصي. أعد المحاولة قبل تعديلها.");
+        } else if (profileVersion === profileVersionRef.current && !pendingProfileRef.current) {
+          const previous = profileDraftRef.current;
+          const avatarPath = profileRow.avatar_path ?? "";
+          const coverPath = profileRow.cover_path ?? "";
+          const nextProfile = {
+            ...DEFAULT_PROFILE,
+            fullName: profileRow.full_name ?? "", phone: profileRow.phone ?? "",
+            email: profileRow.metadata?.contact_email ?? user.email ?? "",
+            city: profileRow.city ?? "", birthDate: profileRow.birth_date ?? "", gender: profileRow.gender ?? "",
+            avatarPath, coverPath,
+            avatar: previous.avatarPath === avatarPath ? previous.avatar : "",
+            cover: previous.coverPath === coverPath ? previous.cover : "",
+          };
+          setProfileSnapshot(nextProfile);
+          profileReadyRef.current = true;
+          setProfileReady(true);
+          await publishProfile(nextProfile, false, userId);
+          void refreshProfileMedia("avatar", userId);
+          void refreshProfileMedia("cover", userId);
         }
-      } catch (error) {
-        console.error("تعذر تحميل إعدادات الحساب من Supabase:", error);
-        if (!cancelled && currentRequest === requestId) {
-          setProfileMessage("تعذر تحميل بعض بيانات الحساب. حاول التحديث.");
-        }
+        if (isCurrent()) setAccountLoadError(messages.join(" "));
+      } catch {
+        if (isCurrent()) setAccountLoadError("تعذر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.");
       } finally {
         if (!cancelled && currentRequest === requestId) setLoadingAccount(false);
       }
     }
-
-    const onAuthChanged = () => { void loadAccount(); };
-    const onStorage = (event) => {
-      if (!event.key || event.key === "tebyan-session") void loadAccount();
+    loadAccountRef.current = loadAccount;
+    const onAuthChanged = () => {
+      const changedAccount = accountRef.current !== (getCurrentUser()?.id || "");
+      if (changedAccount || (!pendingProfileRef.current && !pendingWritesRef.current && !settingsPendingRef.current && !logoutRef.current)) void loadAccount();
     };
+    const onStorage = (event) => { if (!event.key || event.key === "tebyan-session") onAuthChanged(); };
+    const onPageHide = () => { void flushProfileSave().catch(() => {}); };
+    const refreshMedia = () => { if (document.visibilityState !== "hidden") { void refreshProfileMedia("avatar"); void refreshProfileMedia("cover"); } };
+    const mediaTimer = window.setInterval(refreshMedia, 55 * 60 * 1000);
     window.addEventListener("tibyan:auth-changed", onAuthChanged);
     window.addEventListener("storage", onStorage);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("focus", refreshMedia);
     void loadAccount();
     return () => {
       cancelled = true;
       requestId += 1;
+      mountedRef.current = false;
+      languageRequestRef.current += 1;
+      mediaRetryRef.current = { avatar: null, cover: null };
+      loadAccountRef.current = null;
+      // Route changes must not discard the final edit waiting in the debounce timer.
+      void flushProfileSave().catch(() => {});
+      window.clearInterval(mediaTimer);
       window.removeEventListener("tibyan:auth-changed", onAuthChanged);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("focus", refreshMedia);
     };
   }, []);
 
   const updateSetting = (key, value) => {
-    const next = { ...settings, [key]: value };
+    if (logoutRef.current || !sameAccount(accountRef.current)) return;
+    const next = { ...settingsSnapshotRef.current, [key]: value };
     setSettings(next);
-    publishSettings(next, true, { [key]: value });
+    void publishSettings(next, true, { [key]: value }).catch(() => {});
   };
 
-  const profileEdit = useRef(false);
   const updateProfile = (key, value) => {
-    profileEdit.current = true;
-    setProfile(current => ({ ...current, [key]: value }));
-  };
-  useEffect(() => {
-    if (!profileEdit.current || loadingAccount) return undefined;
-    const timer = window.setTimeout(() => { profileEdit.current = false; void publishProfile(profile, true); }, 700);
-    return () => clearTimeout(timer);
-  }, [profile, loadingAccount]);
-
-  const resetAppSettings = () => {
-    const next = { ...DEFAULT_SETTINGS };
-    setSettings(next);
-    publishSettings(next, true);
-  };
-
-  const resetProfile = () => {
-    setProfile({ ...DEFAULT_PROFILE });
+    const userId = getCurrentUser()?.id;
+    if (logoutRef.current || loadingAccount || !profileReadyRef.current || !sameAccount(userId) || accountRef.current !== userId) return;
+    const next = { ...profileDraftRef.current, [key]: value };
+    const version = ++profileVersionRef.current;
+    setProfileSnapshot(next);
+    pendingProfileRef.current = { profile: next, userId, version };
+    showMessage((TEXT[settingsSnapshotRef.current.language] || TEXT.ar).saving);
+    window.clearTimeout(profileTimerRef.current);
+    profileTimerRef.current = window.setTimeout(() => { void flushProfileSave().catch(() => {}); }, 700);
   };
 
   const langMeta = LANGUAGES.find((item) => item.code === settings.language) || LANGUAGES[0];
   const t = TEXT[settings.language] || TEXT.ar;
 
   const updateProfileImage = async (key, file) => {
-    if (!file) return;
-    const user = getCurrentUser();
-    if (!user?.id) return;
-
+    const userId = getCurrentUser()?.id;
+    if (!file || !userId || loadingAccount || !profileReadyRef.current || logoutRef.current || mediaBusyRef.current[key]) return;
+    const version = ++imageVersionRef.current[key];
+    const pathKey = key === "cover" ? "coverPath" : "avatarPath";
+    const isCurrent = () => mountedRef.current && sameAccount(userId) && imageVersionRef.current[key] === version;
+    mediaBusyRef.current[key] = true;
+    mediaRetryRef.current[key] = { type: "upload", file, userId };
+    setMediaBusy(previous => ({ ...previous, [key]: true }));
+    setMediaErrors(previous => ({ ...previous, [key]: "" }));
     try {
-      setProfileMessage("");
-      const dataUrl = await resizeProfileImage(
-        file,
-        key === "cover" ? 1500 : 640,
-        key === "cover" ? 650 : 640,
-        key === "cover" ? 0.78 : 0.84
-      );
-      const blob = dataUrlToBlob(dataUrl);
-      const path = `${user.id}/${key}-${Date.now()}.jpg`;
-      const { error: uploadError } = await supabase.storage
-        .from("avatars")
-        .upload(path, blob, { contentType: "image/jpeg", upsert: true });
-      if (uploadError) throw uploadError;
-
-      await updateCurrentUser({ [key === "cover" ? "coverPath" : "avatarPath"]: path });
-      const signedUrl = await signedAvatarUrl(path);
-      setProfile((current) => {
-        const next = {
-          ...current,
-          [key]: signedUrl || dataUrl,
-          [key === "cover" ? "coverPath" : "avatarPath"]: path,
-        };
-        publishProfile(next, false);
-        return next;
-      });
-      setProfileMessage(t.saved);
+      showMessage(t.saving);
+      await enqueueAccountSave(userId, async () => {
+        if (!isCurrent()) return;
+        const { path, url } = await uploadProfileMedia(file, { userId, kind: key });
+        if (!isCurrent()) return;
+        const savedUser = await updateCurrentUser({ [pathKey]: path }, userId);
+        if (!isCurrent()) return;
+        if (String(savedUser?.[pathKey] || "") !== path) throw mediaCommitError();
+        const next = { ...profileDraftRef.current, [key]: url, [pathKey]: path };
+        profileVersionRef.current += 1;
+        setProfileSnapshot(next);
+        if (pendingProfileRef.current) pendingProfileRef.current.profile = next;
+        setMediaDisplayFailed(previous => ({ ...previous, [key]: false }));
+        await publishProfile(next, false, userId);
+        mediaRetryRef.current[key] = null;
+        showMessage(t.saved);
+      }, pathKey);
     } catch (error) {
-      console.error("تعذر رفع صورة الملف الشخصي:", error);
-      setProfileMessage(t.imageError);
+      if (isCurrent()) {
+        const message = error?.code === "PROFILE_SAVE_UNCONFIRMED" ? profileSaveError(error) : getProfileMediaErrorMessage(error);
+        setMediaErrors(previous => ({ ...previous, [key]: message }));
+        showMessage(message, true);
+      }
+    } finally {
+      if (isCurrent()) {
+        mediaBusyRef.current[key] = false;
+        setMediaBusy(previous => ({ ...previous, [key]: false }));
+      }
+    }
+    // Keep previous and uploaded objects after replacement or ambiguous errors.
+  };
+
+  const removeProfileImage = async (key, cleanupPath = null) => {
+    const userId = getCurrentUser()?.id;
+    if (!userId || loadingAccount || !profileReadyRef.current || logoutRef.current || mediaBusyRef.current[key]) return;
+    const version = ++imageVersionRef.current[key];
+    const pathKey = key === "cover" ? "coverPath" : "avatarPath";
+    const existingPath = cleanupPath || profileDraftRef.current[pathKey];
+    const isCurrent = () => mountedRef.current && sameAccount(userId) && imageVersionRef.current[key] === version;
+    mediaBusyRef.current[key] = true;
+    mediaRetryRef.current[key] = { type: "remove", userId, path: cleanupPath };
+    setMediaBusy(previous => ({ ...previous, [key]: true }));
+    setMediaErrors(previous => ({ ...previous, [key]: "" }));
+    try {
+      showMessage(t.saving);
+      await enqueueAccountSave(userId, async () => {
+        if (!isCurrent()) return;
+        if (!cleanupPath) {
+          // Confirm the profile no longer references this image before deleting storage.
+          const savedUser = await updateCurrentUser({ [pathKey]: "" }, userId);
+          if (!isCurrent()) return;
+          if (String(savedUser?.[pathKey] || "") !== "") throw mediaCommitError();
+          const next = { ...profileDraftRef.current, [key]: "", [pathKey]: "" };
+          profileVersionRef.current += 1;
+          setProfileSnapshot(next);
+          if (pendingProfileRef.current) pendingProfileRef.current.profile = next;
+          setMediaDisplayFailed(previous => ({ ...previous, [key]: false }));
+          await publishProfile(next, false, userId);
+          mediaRetryRef.current[key] = { type: "remove", userId, path: existingPath };
+        }
+        const currentUser = getCurrentUser();
+        // A file still used by the other profile image must remain available.
+        const stillReferenced = currentUser?.avatarPath === existingPath || currentUser?.coverPath === existingPath;
+        if (existingPath && !stillReferenced) await removeProfileMedia(existingPath, { userId });
+        if (!isCurrent()) return;
+        mediaRetryRef.current[key] = null;
+        showMessage(t.saved);
+      }, pathKey);
+    } catch (error) {
+      if (isCurrent()) {
+        const detail = getProfileMediaErrorMessage(error);
+        const unlinked = Boolean(mediaRetryRef.current[key]?.path) && !profileDraftRef.current[pathKey];
+        const message = unlinked ? "أُزيلت الصورة من ملفك الشخصي، لكن تعذر تأكيد حذف ملفها المخزّن. " + detail : detail;
+        setMediaErrors(previous => ({ ...previous, [key]: message }));
+        showMessage(message, true);
+      }
+    } finally {
+      if (isCurrent()) {
+        mediaBusyRef.current[key] = false;
+        setMediaBusy(previous => ({ ...previous, [key]: false }));
+      }
     }
   };
 
-  const removeProfileImage = async (key) => {
-    const user = getCurrentUser();
-    const pathKey = key === "cover" ? "coverPath" : "avatarPath";
-    const existingPath = profile[pathKey];
+  const retryMedia = (key) => {
+    const pending = mediaRetryRef.current[key];
+    if (!pending || !sameAccount(pending.userId) || logoutRef.current) return;
+    if (pending.type === "upload") void updateProfileImage(key, pending.file);
+    else if (pending.type === "remove") void removeProfileImage(key, pending.path);
+    else void refreshProfileMedia(key, pending.userId);
+  };
+
+  const onMediaDisplayError = (key, url) => {
+    const userId = accountRef.current;
+    if (!sameAccount(userId) || profileDraftRef.current[key] !== url || mediaBusyRef.current[key]) return;
+    setMediaDisplayFailed(previous => ({ ...previous, [key]: true }));
+    if (mediaRetryRef.current[key] && mediaRetryRef.current[key].type !== "refresh") return;
+    mediaRetryRef.current[key] = { type: "refresh", userId };
+    setMediaErrors(previous => ({ ...previous, [key]: "تعذر عرض الصورة المحفوظة. أعد تحميلها أو اختر صورة أخرى." }));
+  };
+
+  const retryPendingChanges = async () => {
+    if (retryRef.current || logoutRef.current) return;
+    const userId = accountRef.current;
+    if (!sameAccount(userId)) return;
+    retryRef.current = true;
+    setRetrying(true);
     try {
-      if (user?.id && existingPath) {
-        const removed = await supabase.storage.from("avatars").remove([existingPath]);
-        if(removed.error) throw removed.error;
-      }
-      if (user?.id) await updateCurrentUser({ [pathKey]: "" });
-      setProfile((current) => {
-        const next = { ...current, [key]: "", [pathKey]: "" };
-        publishProfile(next, false);
-        return next;
-      });
-      setProfileMessage(t.saved);
+      await flushProfileSave();
+      await flushSettingsSave(userId);
+      if (accountLoadError && sameAccount(userId)) await loadAccountRef.current?.();
     } catch (error) {
-      console.error("تعذر حذف الصورة:", error);
-      setProfileMessage(t.imageError);
-    }
+      if (sameAccount(userId)) showMessage(settingsErrorRef.current?.error === error ? getUserPreferencesErrorMessage(error) : profileSaveError(error), true);
+    } finally { retryRef.current = false; if (mountedRef.current) setRetrying(false); }
   };
 
   const resetSettings = () => {
-    resetAppSettings();
+    if (logoutRef.current) return;
+    const next = { ...settingsSnapshotRef.current, ...DEFAULT_SETTINGS };
+    setSettings(next);
+    void publishSettings(next, true, DEFAULT_SETTINGS).catch(() => {});
     setActivePanel(null);
   };
 
   const logout = async () => {
+    if (logoutRef.current || retryRef.current) return;
+    const userId = getCurrentUser()?.id;
+    logoutRef.current = true;
+    setLoggingOut(true);
     try {
+      await flushProfileSave();
+      await flushSettingsSave(userId);
+      await Promise.all([saveQueueRef.current, settingsQueueRef.current]);
+      // Serialization chains catch errors; the latest raw result for each field does not.
+      await Promise.all(Array.from(accountSaveStatesRef.current.values())
+        .filter(entry => entry.userId === userId).map(entry => entry.promise));
+      if (settingsErrorRef.current?.userId === userId) throw settingsErrorRef.current.error;
+      if (!sameAccount(userId)) throw new Error("SESSION_CHANGED");
       await logoutAuth();
-    } finally {
-      localStorage.removeItem("tebyan-profile");
-      sessionStorage.clear();
+      try { localStorage.removeItem("tebyan-profile"); } catch { /* Storage may be disabled. */ }
       navigate("/login", { replace: true });
-    }
+    } catch (error) {
+      if (sameAccount(userId)) showMessage(error?.code === "LOGOUT_FAILED" ? "تعذر تسجيل الخروج. تحقق من الاتصال وحاول مجددًا." : "لم يكتمل تسجيل الخروج لأن بعض التغييرات لم تُحفظ. راجع رسالة الخطأ وأعد المحاولة.", true);
+    } finally { logoutRef.current = false; if (mountedRef.current) setLoggingOut(false); }
   };
 
   const changeLanguage = async (languageCode) => {
+    if (logoutRef.current || !sameAccount(accountRef.current)) return;
+    const userId = accountRef.current;
+    const request = ++languageRequestRef.current;
+    const isCurrent = () => mountedRef.current && sameAccount(userId) && request === languageRequestRef.current;
     const status = LANGUAGE_STATUS[languageCode] || LANGUAGE_STATUS.ar;
     setLanguageStatus(status.preparing);
     setLanguageProgress(0);
-
-    if (languageCode !== settings.language) {
-      updateSetting("language", languageCode);
-    }
-
+    if (languageCode !== settingsSnapshotRef.current.language) updateSetting("language", languageCode);
     if (typeof document !== "undefined") {
       const selectedLanguage = LANGUAGES.find((item) => item.code === languageCode);
       document.documentElement.lang = languageCode;
       document.documentElement.dir = selectedLanguage?.dir || "rtl";
     }
-
     try {
       const prepareLanguage = window.__TIBYAN_PREPARE_LANGUAGE__;
-      if (typeof prepareLanguage !== "function") return;
-
-      const result = await prepareLanguage(languageCode, (progress) => {
-        setLanguageProgress(Math.round(Math.max(0, Math.min(1, Number(progress) || 0)) * 100));
-      });
-
-      if (!result?.ok) {
-        setLanguageStatus(status.unavailable);
-      } else {
-        setLanguageStatus(result.partial ? status.partial : status.ready);
+      if (typeof prepareLanguage !== "function") {
+        if (isCurrent()) setLanguageStatus(languageCode === "ar" ? status.ready : status.unavailable);
+        return;
       }
-    } catch {
-      setLanguageStatus(status.unavailable);
-    }
+      const result = await prepareLanguage(languageCode, (progress) => {
+        if (isCurrent()) setLanguageProgress(Math.round(Math.max(0, Math.min(1, Number(progress) || 0)) * 100));
+      });
+      if (isCurrent()) {
+        setLanguageProgress(100);
+        setLanguageStatus(!result?.ok ? status.unavailable : result.partial ? status.partial : status.ready);
+      }
+    } catch { if (isCurrent()) setLanguageStatus(status.unavailable); }
   };
 
   const settingItems = [
@@ -819,11 +1069,12 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
       return (
         <div className="tibyan-profile-settings">
           <div
-            className={`tibyan-profile-preview ${profile.cover ? "has-cover" : ""}`}
-            style={profile.cover ? { backgroundImage: `linear-gradient(90deg,rgba(5,65,118,.16),rgba(5,65,118,.04)),url("${profile.cover}")` } : undefined}
+            className={`tibyan-profile-preview ${profile.cover && !mediaDisplayFailed.cover ? "has-cover" : ""}`}
+            style={profile.cover && !mediaDisplayFailed.cover ? { backgroundImage: `linear-gradient(90deg,rgba(5,65,118,.16),rgba(5,65,118,.04)),url("${profile.cover}")` } : undefined}
           >
+            {profile.cover && <img src={profile.cover} alt="" hidden onError={() => onMediaDisplayError("cover", profile.cover)} />}
             <span className="tibyan-profile-avatar">
-              {profile.avatar ? <img src={profile.avatar} alt="" /> : <UserIcon />}
+              {profile.avatar && !mediaDisplayFailed.avatar ? <img src={profile.avatar} alt={t.profileAvatar} onError={() => onMediaDisplayError("avatar", profile.avatar)} /> : <UserIcon />}
             </span>
             <div className="tibyan-profile-preview-copy">
               <strong>{profile.fullName || t.profile}</strong>
@@ -837,10 +1088,12 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
               <div>
                 <label className="tibyan-profile-media-button">
                   <CameraIcon /> {t.changeCover}
-                  <input type="file" accept="image/*" onChange={(event) => { updateProfileImage("cover", event.target.files?.[0]); event.target.value = ""; }} />
+                  <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" disabled={loadingAccount || !profileReady || loggingOut || mediaBusy.cover} onChange={(event) => { void updateProfileImage("cover", event.target.files?.[0]); event.target.value = ""; }} />
                 </label>
-                {profile.cover && <button type="button" onClick={() => void removeProfileImage("cover")}>{t.removeCover}</button>}
+                {profile.coverPath && <button type="button" disabled={loadingAccount || !profileReady || loggingOut || mediaBusy.cover} onClick={() => void removeProfileImage("cover")}>{t.removeCover}</button>}
               </div>
+              {mediaBusy.cover && <small role="status">{t.saving}</small>}
+              {mediaErrors.cover && <p className="tibyan-profile-media-error" role="alert">{mediaErrors.cover} <button type="button" disabled={mediaBusy.cover || loggingOut} onClick={() => retryMedia("cover")}>إعادة المحاولة</button></p>}
             </div>
 
             <div>
@@ -848,21 +1101,23 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
               <div>
                 <label className="tibyan-profile-media-button">
                   <CameraIcon /> {t.changeAvatar}
-                  <input type="file" accept="image/*" onChange={(event) => { updateProfileImage("avatar", event.target.files?.[0]); event.target.value = ""; }} />
+                  <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" disabled={loadingAccount || !profileReady || loggingOut || mediaBusy.avatar} onChange={(event) => { void updateProfileImage("avatar", event.target.files?.[0]); event.target.value = ""; }} />
                 </label>
-                {profile.avatar && <button type="button" onClick={() => void removeProfileImage("avatar")}>{t.removeAvatar}</button>}
+                {profile.avatarPath && <button type="button" disabled={loadingAccount || !profileReady || loggingOut || mediaBusy.avatar} onClick={() => void removeProfileImage("avatar")}>{t.removeAvatar}</button>}
               </div>
+              {mediaBusy.avatar && <small role="status">{t.saving}</small>}
+              {mediaErrors.avatar && <p className="tibyan-profile-media-error" role="alert">{mediaErrors.avatar} <button type="button" disabled={mediaBusy.avatar || loggingOut} onClick={() => retryMedia("avatar")}>إعادة المحاولة</button></p>}
             </div>
           </div>
 
           <div className="tibyan-profile-form-grid">
             <label className="tibyan-profile-field">
               <span>{t.fullName}</span>
-              <input value={profile.fullName} onChange={(event) => updateProfile("fullName", event.target.value)} placeholder={t.profileNamePlaceholder} autoComplete="name" />
+              <input value={profile.fullName} maxLength={120} disabled={loadingAccount || !profileReady || loggingOut} onChange={(event) => updateProfile("fullName", event.target.value)} placeholder={t.profileNamePlaceholder} autoComplete="name" />
             </label>
             <label className="tibyan-profile-field">
               <span>{t.phone}</span>
-              <input value={profile.phone} onChange={(event) => updateProfile("phone", event.target.value)} placeholder={t.phonePlaceholder} inputMode="tel" autoComplete="tel" />
+              <input value={profile.phone} maxLength={32} disabled={loadingAccount || !profileReady || loggingOut} onChange={(event) => updateProfile("phone", normalizeDigits(event.target.value))} placeholder={t.phonePlaceholder} inputMode="tel" autoComplete="tel" />
             </label>
             <label className="tibyan-profile-field">
               <span>{t.email}</span>
@@ -870,15 +1125,15 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
             </label>
             <label className="tibyan-profile-field">
               <span>{t.city}</span>
-              <input value={profile.city} onChange={(event) => updateProfile("city", event.target.value)} placeholder={t.cityPlaceholder} autoComplete="address-level2" />
+              <input value={profile.city} maxLength={120} disabled={loadingAccount || !profileReady || loggingOut} onChange={(event) => updateProfile("city", event.target.value)} placeholder={t.cityPlaceholder} autoComplete="address-level2" />
             </label>
             <label className="tibyan-profile-field">
               <span>{t.birthDate}</span>
-              <input type="date" value={profile.birthDate} onChange={(event) => updateProfile("birthDate", event.target.value)} />
+              <input type="date" max={businessDate()} value={profile.birthDate} disabled={loadingAccount || !profileReady || loggingOut} onChange={(event) => updateProfile("birthDate", event.target.value)} />
             </label>
             <label className="tibyan-profile-field">
               <span>{t.gender}</span>
-              <select value={profile.gender} onChange={(event) => updateProfile("gender", event.target.value)}>
+              <select disabled={loadingAccount || !profileReady || loggingOut} value={profile.gender} onChange={(event) => updateProfile("gender", event.target.value)}>
                 <option value="">{t.genderSelect}</option>
                 <option value="male">{t.male}</option>
                 <option value="female">{t.female}</option>
@@ -887,7 +1142,7 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
           </div>
 
           <p className={`tibyan-profile-hint ${profileMessage === t.imageError ? "error" : ""}`}>
-            {loadingAccount ? "جاري تحميل بيانات الحساب…" : (profileMessage || t.profileHint)}
+            {loadingAccount ? "جاري تحميل بيانات الحساب…" : !profileReady ? "أعد تحميل بيانات الحساب لبدء التعديل." : t.profileHint}
           </p>
         </div>
       );
@@ -902,6 +1157,8 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
                 key={language.code}
                 type="button"
                 className={`tibyan-language-option ${settings.language === language.code ? "active" : ""}`}
+                disabled={loggingOut}
+                aria-pressed={settings.language === language.code}
                 onClick={() => void changeLanguage(language.code)}
               >
                 <span className="tibyan-language-badge">{language.short}</span>
@@ -928,7 +1185,7 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
         <>
           <div className="tibyan-theme-grid">
             {themes.map(([value, label, ThemeIcon]) => (
-              <button key={value} type="button" className={`tibyan-theme-card ${settings.theme === value ? "active" : ""}`} onClick={() => updateSetting("theme", value)}>
+              <button key={value} type="button" disabled={loggingOut} aria-pressed={settings.theme === value} className={`tibyan-theme-card ${settings.theme === value ? "active" : ""}`} onClick={() => updateSetting("theme", value)}>
                 <span><ThemeIcon /></span><strong>{label}</strong>{settings.theme === value && <i><CheckIcon /></i>}
               </button>
             ))}
@@ -941,10 +1198,10 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
     if (panelId === "notifications") {
       return (
         <div className="tibyan-settings-switches">
-          <SettingSwitch label={t.notificationsEnabled} checked={settings.notificationsEnabled} onChange={(v) => updateSetting("notificationsEnabled", v)} />
-          <SettingSwitch label={t.appointmentReminders} checked={settings.appointmentReminders} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("appointmentReminders", v)} />
-          <SettingSwitch label={t.reportNotifications} checked={settings.reportNotifications} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("reportNotifications", v)} />
-          <SettingSwitch label={t.pharmacyNotifications} checked={settings.pharmacyNotifications} disabled={!settings.notificationsEnabled} onChange={(v) => updateSetting("pharmacyNotifications", v)} />
+          <SettingSwitch label={t.notificationsEnabled} checked={settings.notificationsEnabled} disabled={loggingOut} onChange={(v) => updateSetting("notificationsEnabled", v)} />
+          <SettingSwitch label={t.appointmentReminders} checked={settings.appointmentReminders} disabled={loggingOut || !settings.notificationsEnabled} onChange={(v) => updateSetting("appointmentReminders", v)} />
+          <SettingSwitch label={t.reportNotifications} checked={settings.reportNotifications} disabled={loggingOut || !settings.notificationsEnabled} onChange={(v) => updateSetting("reportNotifications", v)} />
+          <SettingSwitch label={t.pharmacyNotifications} checked={settings.pharmacyNotifications} disabled={loggingOut || !settings.notificationsEnabled} onChange={(v) => updateSetting("pharmacyNotifications", v)} />
         </div>
       );
     }
@@ -953,8 +1210,8 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
       return (
         <>
           <div className="tibyan-settings-switches">
-            <SettingSwitch label={t.lockOnBackground} checked={settings.lockOnBackground} onChange={(v) => updateSetting("lockOnBackground", v)} />
-            <SettingSwitch label={t.hideSensitivePreview} checked={settings.hideSensitivePreview} onChange={(v) => updateSetting("hideSensitivePreview", v)} />
+            <SettingSwitch label={t.lockOnBackground} checked={settings.lockOnBackground} disabled={loggingOut} onChange={(v) => updateSetting("lockOnBackground", v)} />
+            <SettingSwitch label={t.hideSensitivePreview} checked={settings.hideSensitivePreview} disabled={loggingOut} onChange={(v) => updateSetting("hideSensitivePreview", v)} />
           </div>
           <p className="tibyan-settings-hint">{t.privacyHint}</p>
         </>
@@ -964,9 +1221,9 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
     if (panelId === "accessibility") {
       return (
         <div className="tibyan-settings-switches">
-          <SettingSwitch label={t.largeText} checked={settings.largeText} onChange={(v) => updateSetting("largeText", v)} />
-          <SettingSwitch label={t.highContrast} checked={settings.highContrast} onChange={(v) => updateSetting("highContrast", v)} />
-          <SettingSwitch label={t.reducedMotion} checked={settings.reducedMotion} onChange={(v) => updateSetting("reducedMotion", v)} />
+          <SettingSwitch label={t.largeText} checked={settings.largeText} disabled={loggingOut} onChange={(v) => updateSetting("largeText", v)} />
+          <SettingSwitch label={t.highContrast} checked={settings.highContrast} disabled={loggingOut} onChange={(v) => updateSetting("highContrast", v)} />
+          <SettingSwitch label={t.reducedMotion} checked={settings.reducedMotion} disabled={loggingOut} onChange={(v) => updateSetting("reducedMotion", v)} />
         </div>
       );
     }
@@ -975,10 +1232,10 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
       return (
         <>
           <div className="tibyan-settings-switches">
-            <SettingSwitch label={t.dataSaver} checked={settings.dataSaver} onChange={(v) => updateSetting("dataSaver", v)} />
-            <SettingSwitch label={t.autoSync} checked={settings.autoSync} onChange={(v) => updateSetting("autoSync", v)} />
+            <SettingSwitch label={t.dataSaver} checked={settings.dataSaver} disabled={loggingOut} onChange={(v) => updateSetting("dataSaver", v)} />
+            <SettingSwitch label={t.autoSync} checked={settings.autoSync} disabled={loggingOut} onChange={(v) => updateSetting("autoSync", v)} />
           </div>
-          <button type="button" className="tibyan-reset-settings" onClick={resetSettings}>{t.resetSettings}</button>
+          <button type="button" className="tibyan-reset-settings" disabled={loggingOut} onClick={resetSettings}>{t.resetSettings}</button>
           <p className="tibyan-settings-hint">{t.dataHint}</p>
         </>
       );
@@ -1007,6 +1264,9 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
         <div className="tibyan-settings-hero-copy"><strong>{t.settings}</strong><small>{t.settingsSubtitle}</small></div>
         <button type="button" className="tibyan-page-back" onClick={() => navigate(homePath)} aria-label={t.back}><ArrowIcon /></button>
       </section>
+
+      {accountLoadError && <p className="tibyan-settings-feedback error" role="alert">{accountLoadError} <button type="button" disabled={loadingAccount || retrying || loggingOut} onClick={() => void retryPendingChanges()}>إعادة تحميل البيانات</button></p>}
+      {profileMessage && <p className={`tibyan-settings-feedback ${messageIsError ? "error" : ""}`} role={messageIsError ? "alert" : "status"} aria-live="polite">{profileMessage}{messageIsError && (pendingProfileRef.current || settingsPendingRef.current) && <button type="button" disabled={retrying || loggingOut} onClick={() => void retryPendingChanges()}>إعادة الحفظ</button>}</p>}
 
       <section className="tibyan-settings-grid" aria-label={t.settings}>
         {settingItems.map(({ id, label, sub, Icon, tone }) => {
@@ -1040,7 +1300,7 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
         })}
       </section>
 
-      <button type="button" className="tibyan-settings-logout" onClick={logout}>
+      <button type="button" className="tibyan-settings-logout" disabled={loggingOut || retrying} aria-busy={loggingOut} onClick={logout}>
         <IconTile tone="danger"><LogoutIcon /></IconTile>
         <span><strong>{t.logout}</strong></span>
         <ChevronIcon />
@@ -1071,6 +1331,10 @@ function PanelHeader({ title, subtitle, onBack, backLabel }) {
 }
 
 const SETTINGS_STYLES = `
+  .tibyan-settings-feedback{margin:0;padding:10px 14px;border-radius:12px;background:#eef8fb;color:#176586;font-size:13px;line-height:1.7}.tibyan-settings-feedback.error{background:#fff1f1;color:#a72f3e}
+  .tibyan-settings-feedback button,.tibyan-profile-media-error button{margin-inline-start:8px;padding:4px 9px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+  .tibyan-profile-media-error{margin:8px 0 0;color:#a72f3e;font-size:12px;line-height:1.7}
+  .tibyan-settings-page-shell button:disabled,.tibyan-profile-media-button:has(input:disabled){opacity:.6;cursor:wait}
   .tibyan-settings-page-shell,.tibyan-settings-page-shell *{box-sizing:border-box}
   .tibyan-settings-page-shell{min-height:100vh;font-family:var(--font-tibyan,"IBM Plex Sans Arabic"),Tahoma,Arial,sans-serif}
   .tibyan-settings-page{position:relative;min-height:calc(100vh - 76px);overflow:hidden;padding:30px 18px 56px;background:linear-gradient(180deg,#f7fbfe 0%,#eef5f9 100%);color:#315f7a}

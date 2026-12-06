@@ -1,2 +1,2 @@
 import ProviderWorkspace from '../../followup/ProviderWorkspace.js';
-export default function Page(){return <ProviderWorkspace kind='conversation' title='محادثات المرضى' pharmacy={true}/>;}
+export default function Page(){return <ProviderWorkspace chatMode kind='conversation' title='محادثات المرضى' pharmacy={true}/>;}

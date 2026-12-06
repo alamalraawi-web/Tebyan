@@ -1,6 +1,7 @@
 import { lazy, useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { getCurrentUser, restoreSession, roleHome } from './auth/authStore.js';
+import { readCachedUserPreferences } from './lib/userPreferences.js';
 
 const PatientFollowupPage = lazy(() => import('./pages/PatientFollowupPage.js'));
 const PharmacyReviewRequests = lazy(() => import('./pages/pharmacy/PharmacyReviewRequests.js'));
@@ -54,21 +55,22 @@ const FacilityPatientBookings = lazy(() => import("./facility/FacilityDirectory.
 */
 if (typeof window !== "undefined") {
   const prefetchRoutes = () => {
-    void import("./pages/HomePage.js");
-    void import("./components/TibyanSettings.js");
-    void import("./pages/PharmacyPage.js");
-    void import("./pages/NutritionPage.js");
-    void import("./pages/LabsPage.js");
-    void import("./pages/ConsultationsPage.js");
-    void import("./pages/PlaceholderPage.js");
-    void import("./pages/PatientAppointmentsPage.js");
-    void import("./pages/PatientMedicalRecordPage.js");
-    void import("./pages/PatientAiPage.js");
-    void import("./pages/PatientNotificationsPage.js");
-    void import("./doctor/DoctorLayout.js");
-    void import("./pages/doctor/DoctorDashboard.js");
-    void import("./pharmacy/PharmacyLayout.js");
-    void import("./pages/pharmacy/PharmacyDashboard.js");
+    if (window.__TIBYAN_SETTINGS__?.dataSaver || readCachedUserPreferences().dataSaver) return;
+    void import("./pages/HomePage.js").catch(() => undefined);
+    void import("./components/TibyanSettings.js").catch(() => undefined);
+    void import("./pages/PharmacyPage.js").catch(() => undefined);
+    void import("./pages/NutritionPage.js").catch(() => undefined);
+    void import("./pages/LabsPage.js").catch(() => undefined);
+    void import("./pages/ConsultationsPage.js").catch(() => undefined);
+    void import("./pages/PlaceholderPage.js").catch(() => undefined);
+    void import("./pages/PatientAppointmentsPage.js").catch(() => undefined);
+    void import("./pages/PatientMedicalRecordPage.js").catch(() => undefined);
+    void import("./pages/PatientAiPage.js").catch(() => undefined);
+    void import("./pages/PatientNotificationsPage.js").catch(() => undefined);
+    void import("./doctor/DoctorLayout.js").catch(() => undefined);
+    void import("./pages/doctor/DoctorDashboard.js").catch(() => undefined);
+    void import("./pharmacy/PharmacyLayout.js").catch(() => undefined);
+    void import("./pages/pharmacy/PharmacyDashboard.js").catch(() => undefined);
   };
 
   if ("requestIdleCallback" in window) {

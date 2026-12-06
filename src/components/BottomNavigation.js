@@ -370,7 +370,7 @@ export default function BottomNavigation() {
 
   function openPage(item) {
     if (item.id === "home" && isActive(item)) {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      window.scrollTo({ top: 0, behavior: window.__TIBYAN_SETTINGS__?.reducedMotion || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth" });
       return;
     }
 

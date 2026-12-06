@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -24,6 +24,7 @@ import {
   formatDateTime,
   getOrderStatus,
   orderTotal,
+  csvCell,
 } from '../../pharmacy/pharmacyData.js';
 
 const filterTabs = [
@@ -52,7 +53,7 @@ function downloadOrdersCsv(orders) {
     ]),
   ];
 
-  const csv = `\uFEFF${rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\n')}`;
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\n')}`;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -71,6 +72,9 @@ export default function PharmacyOrders() {
   const [prescriptionOnly, setPrescriptionOnly] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const createAttempt=useRef(null),createBusy=useRef(false);
+  const [manualPending,setManualPending]=useState(false),[manualError,setManualError]=useState('');
+  const closeCreate=()=>{if(!createBusy.current)setShowCreate(false);};
   useEffect(() => {
     if (!showCreate) return undefined;
 
@@ -122,11 +126,12 @@ export default function PharmacyOrders() {
 
   async function createOrder(event) {
     event.preventDefault();
-    if(saving)return;
-    if (!newOrder.customerName.trim() || !newOrder.medicine.trim() || !Number(newOrder.price)) return;
+    if(saving||createBusy.current)return;
+    if (!newOrder.customerName.trim() || !newOrder.medicine.trim() || !Number.isFinite(Number(newOrder.price)) || Number(newOrder.price)<=0 || !Number.isInteger(Number(newOrder.quantity)) || Number(newOrder.quantity)<1) {setManualError('راجع اسم العميل والدواء والسعر والكمية.');return;}
 
-    const created = {
+    const created = createAttempt.current || {
       id: `TBY-M-${Date.now().toString(36).toUpperCase()}`,
+      manualAttempt:true,
       createdAt: new Date().toISOString(),
       status: 'new',
       priority: 'normal',
@@ -140,7 +145,7 @@ export default function PharmacyOrders() {
         chronic: '',
       },
       medicines: [{
-        id: `MANUAL-${Date.now()}`,
+        id: crypto.randomUUID(),
         name: newOrder.medicine.trim(),
         concentration: '',
         quantity: Number(newOrder.quantity) || 1,
@@ -158,8 +163,12 @@ export default function PharmacyOrders() {
       timeline: [],
     };
 
-    const ok=await updateSection('orders', (orders) => [created, ...orders]);
-    if(!ok)return;
+    createAttempt.current=created;createBusy.current=true;setManualPending(true);setManualError('');
+    let ok=false;
+    try {ok=await updateSection('orders', orders => [created,...orders.filter(order=>order.id!==created.id)]);}
+    finally {createBusy.current=false;}
+    if(!ok){setManualError(`لم يكتمل الحفظ. احتُفظ بمحاولة الطلب ${created.id}؛ أعد المحاولة لإكماله دون إنشاء طلب آخر.`);return;}
+    createAttempt.current=null;setManualPending(false);
     setShowCreate(false);
     setNewOrder({ customerName: '', customerPhone: '', medicine: '', quantity: 1, price: '', fulfillment: 'pickup', payment: 'cash' });
     navigate(`/pharmacy/orders/${created.id}`);
@@ -267,7 +276,7 @@ export default function PharmacyOrders() {
                 return (
                   <tr key={order.id} onClick={() => navigate(`/pharmacy/orders/${order.id}`)}>
                     <td><strong className="pharmacy-order-id">{order.id}</strong>{order.priority === 'urgent' && <small className="pharmacy-urgent-label">عاجل</small>}</td>
-                    <td><div className="pharmacy-customer-cell"><span>{order.customer.name.charAt(0)}</span><div><strong>{order.customer.name}</strong><small>{order.customer.phone}</small></div></div></td>
+                    <td><div className="pharmacy-customer-cell" data-tibyan-sensitive-preview="true"><span>{order.customer.name.charAt(0)}</span><div><strong>{order.customer.name}</strong><small>{order.customer.phone}</small></div></div></td>
                     <td><strong>{order.medicines.length}</strong> أصناف{order.prescription && <small className="pharmacy-rx-hint">وصفة</small>}</td>
                     <td>{FULFILLMENT_LABELS[order.fulfillment]}</td>
                     <td><strong>{PAYMENT_LABELS[order.payment]}</strong><small className={order.paymentStatus === 'paid' ? 'paid' : 'pending'}>{order.paymentStatus === 'paid' ? 'مدفوع' : 'غير مدفوع'}</small></td>
@@ -291,7 +300,7 @@ export default function PharmacyOrders() {
                   <div><strong>{order.id}</strong><small>{formatDateTime(order.createdAt)}</small></div>
                   <span className={`pharmacy-badge tone-${status.tone}`}>{status.label}</span>
                 </header>
-                <div className="pharmacy-mobile-customer"><span><UserRound /></span><div><strong>{order.customer.name}</strong><small>{order.customer.phone}</small></div></div>
+                <div className="pharmacy-mobile-customer" data-tibyan-sensitive-preview="true"><span><UserRound /></span><div><strong>{order.customer.name}</strong><small>{order.customer.phone}</small></div></div>
                 <div className="pharmacy-mobile-order-info">
                   <span><ShoppingBag /><small>الأصناف</small><strong>{order.medicines.length}</strong></span>
                   <span><Truck /><small>الاستلام</small><strong>{order.fulfillment === 'delivery' ? 'توصيل' : 'من الصيدلية'}</strong></span>
@@ -319,13 +328,15 @@ export default function PharmacyOrders() {
 
       {showCreate && createPortal(
         <div className="pharmacy-modal-layer pharmacy-mobile-sheet-layer" role="presentation" dir="rtl">
-          <button type="button" className="pharmacy-modal-backdrop" onClick={() => setShowCreate(false)} aria-label="إغلاق" />
+          <button type="button" className="pharmacy-modal-backdrop" onClick={closeCreate} aria-label="إغلاق" />
           <form className="pharmacy-modal pharmacy-create-order-modal" onSubmit={createOrder}>
             <header>
               <div><span><Plus /></span><div><h2>إنشاء طلب يدوي</h2><p>سجّل طلب عميل داخل الصيدلية بسرعة.</p></div></div>
-              <button type="button" onClick={() => setShowCreate(false)} aria-label="إغلاق"><X /></button>
+              <button type="button" onClick={closeCreate} aria-label="إغلاق"><X /></button>
             </header>
-            <div className="pharmacy-form-grid">
+            {manualError&&<p role="alert" className="tf-error">{manualError}</p>}
+            {manualPending&&<p className="tf-muted">بيانات هذه المحاولة ثابتة حتى يكتمل حفظها. إعادة المحاولة تتابع رقم الطلب نفسه.</p>}
+            <fieldset disabled={saving||manualPending} className="pharmacy-form-grid" style={{border:0,padding:0,margin:0,minWidth:0}}>
               <label><span>اسم العميل *</span><input required value={newOrder.customerName} onChange={(event) => setNewOrder({ ...newOrder, customerName: event.target.value })} placeholder="الاسم الكامل" /></label>
               <label><span>رقم الهاتف</span><input value={newOrder.customerPhone} onChange={(event) => setNewOrder({ ...newOrder, customerPhone: event.target.value })} placeholder="05xxxxxxxx" /></label>
               <label className="wide"><span>اسم الدواء أو المنتج *</span><input required value={newOrder.medicine} onChange={(event) => setNewOrder({ ...newOrder, medicine: event.target.value })} placeholder="مثال: بانادول أدفانس" /></label>
@@ -333,10 +344,10 @@ export default function PharmacyOrders() {
               <label><span>سعر الوحدة *</span><input required type="number" min="0.01" step="0.01" value={newOrder.price} onChange={(event) => setNewOrder({ ...newOrder, price: event.target.value })} /></label>
               <label><span>طريقة الاستلام</span><select value={newOrder.fulfillment} onChange={(event) => setNewOrder({ ...newOrder, fulfillment: event.target.value })}><option value="pickup">استلام من الصيدلية</option><option value="delivery">توصيل</option></select></label>
               <label><span>طريقة الدفع</span><select value={newOrder.payment} onChange={(event) => setNewOrder({ ...newOrder, payment: event.target.value })}><option value="cash">الدفع عند الاستلام</option><option value="card">بطاقة بنكية</option><option value="wallet">محفظة إلكترونية</option><option value="transfer">تحويل بنكي</option></select></label>
-            </div>
+            </fieldset>
             <footer>
-              <button type="button" className="pharmacy-btn pharmacy-btn-soft" onClick={() => setShowCreate(false)}>إلغاء</button>
-              <button type="submit" className="pharmacy-btn pharmacy-btn-primary"><Plus /> إنشاء الطلب</button>
+              <button type="button" disabled={saving} className="pharmacy-btn pharmacy-btn-soft" onClick={closeCreate}>{manualPending?'إغلاق مؤقت':'إلغاء'}</button>
+              <button type="submit" disabled={saving} className="pharmacy-btn pharmacy-btn-primary"><Plus /> {saving?'جارٍ الحفظ…':manualPending?'إكمال حفظ الطلب':'إنشاء الطلب'}</button>
             </footer>
           </form>
         </div>,

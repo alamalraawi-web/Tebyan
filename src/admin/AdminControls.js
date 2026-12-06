@@ -7,6 +7,7 @@ import { useNotifications } from '../followup/Notifications.js';
 import { dateLabel, friendlyError, statusLabel } from '../followup/model.js';
 import { ADMIN_RESOURCES, buildAdminPatch, getEditableFields, getInitialValues, getRecordId, getRecordTitle, makeAdminCsv, updateAdminRecord } from './adminManagement.js';
 import { ADMIN_PREFERENCES_EVENT, readAdminPreferences, saveAdminRefresh } from './adminPreferences.js';
+import ProviderDocumentsPanel from '../facility/ProviderDocumentsPanel.js';
 import './adminControls.css';
 
 const ManagementContext = createContext(null);
@@ -26,11 +27,17 @@ function readable(value, key = '', field) {
   if (typeof value === 'boolean') return value ? 'نعم' : 'لا';
   const option = field?.options?.find(([id]) => String(id) === String(value));
   if (option) return option[1];
-  if (key === 'role') return ROLE_LABELS[value] || value;
+  const has = (map, item) => Object.prototype.hasOwnProperty.call(map, item);
+  if (key === 'role') return has(ROLE_LABELS, value) ? ROLE_LABELS[value] : String(value);
   if (key.endsWith('_at')) return dateLabel(value);
   if (typeof value === 'number') return value.toLocaleString('ar-SA');
-  if (Array.isArray(value)) return value.join('، ');
-  return EXTRA_LABELS[value] || statusLabel(String(value));
+  if (Array.isArray(value)) return value.map((item) => String(item ?? '')).join('، ');
+  if (['account_status', 'availability', 'priority', 'gender', 'fulfillment_method', 'currency'].includes(key) && has(EXTRA_LABELS, value)) return EXTRA_LABELS[value];
+  if (['status', 'payment_status'].includes(key)) return statusLabel(String(value));
+  if (typeof value === 'object') {
+    try { return JSON.stringify(value); } catch { return 'غير متاح'; }
+  }
+  return String(value);
 }
 
 export function AdminDialog({ title, subtitle, children, onClose, busy = false, className = '' }) {
@@ -45,7 +52,7 @@ export function AdminDialog({ title, subtitle, children, onClose, busy = false, 
   useEffect(() => {
     const previousFocus = document.activeElement;
     const previousOverflow = document.body.style.overflow;
-    const siblings = [...document.body.children].filter((node) => node !== backdropRef.current && node.tagName !== 'SCRIPT' && node.tagName !== 'STYLE');
+    const siblings = [...document.body.children].filter((node) => node !== backdropRef.current && node.tagName !== 'SCRIPT' && node.tagName !== 'STYLE' && !node.classList?.contains('tibyan-global-privacy-lock'));
     const previousInert = siblings.map((node) => [node, node.inert]);
     siblings.forEach((node) => { node.inert = true; });
     document.body.style.overflow = 'hidden';
@@ -95,7 +102,8 @@ function RecordFacts({ table, row, user, snapshot }) {
   const facts = new Map(READ_ONLY_DETAILS.map(([key, label]) => [key, { key, label }]));
   fields.forEach((field) => { if (!facts.has(field.key)) facts.set(field.key, field); });
   const related = table === 'doctor_profiles' ? snapshot?.profiles?.find((profile) => profile.id === row.user_id) : null;
-  return <dl className="admin-control-facts">
+  const documentOwnerId = table === 'doctor_profiles' ? row.user_id : table === 'pharmacies' ? row.owner_user_id : table === 'profiles' && ['doctor', 'pharmacist'].includes(row.role) ? row.id : null;
+  return <><dl className="admin-control-facts">
     {related && <div><dt>الطبيب</dt><dd>{related.full_name || 'طبيب تبيان'}</dd></div>}
     {[...facts.values()].filter((field) => Object.prototype.hasOwnProperty.call(row, field.key)).map((field) => (
       <div key={field.key} className={['question', 'response_text', 'topic', 'bio', 'notes', 'address', 'delivery_address'].includes(field.key) ? 'wide' : ''}>
@@ -104,7 +112,7 @@ function RecordFacts({ table, row, user, snapshot }) {
     ))}
     <div className="wide"><dt>معرّف السجل</dt><dd><bdi className="admin-control-record-id">{getRecordId(table, row)}</bdi></dd></div>
     {table === 'profiles' && row.id === user?.id && <div className="wide"><dt>الحساب الحالي</dt><dd>تظل حالة وصولك محمية أثناء إدارة اللوحة.</dd></div>}
-  </dl>;
+  </dl>{documentOwnerId && <ProviderDocumentsPanel userId={documentOwnerId} readOnly />}</>;
 }
 
 function RecordEditor({ selection, user, snapshot, onClose, onSaved }) {
@@ -312,33 +320,60 @@ export function AdminOperationsManager({ data }) {
   </section>;
 }
 
-export function AdminRefreshPreferences() {
-  const [seconds, setSeconds] = useState(() => readAdminPreferences().refreshSeconds);
+export function AdminRefreshPreferences({ disabled = false, expectedUserId = getCurrentUser()?.id, savePreference = null } = {}) {
+  const [seconds, setSeconds] = useState(() => readAdminPreferences(expectedUserId).refreshSeconds);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const operation = useRef(null);
+  const alive = useRef(true);
+  const identity = useRef(expectedUserId);
+  identity.current = expectedUserId;
   useEffect(() => {
-    const sync = () => setSeconds(readAdminPreferences().refreshSeconds);
+    alive.current = true;
+    operation.current = null;
+    setBusy(false); setError('');
+    setSeconds(readAdminPreferences(expectedUserId).refreshSeconds);
+    const sync = () => {
+      if (getCurrentUser()?.id === expectedUserId && !operation.current) {
+        setSeconds(readAdminPreferences(expectedUserId).refreshSeconds);
+      }
+    };
     window.addEventListener(ADMIN_PREFERENCES_EVENT, sync);
     window.addEventListener('tibyan:settings-changed', sync);
     window.addEventListener('tibyan:auth-changed', sync);
     return () => {
+      alive.current = false;
+      operation.current = null;
       window.removeEventListener(ADMIN_PREFERENCES_EVENT, sync);
       window.removeEventListener('tibyan:settings-changed', sync);
       window.removeEventListener('tibyan:auth-changed', sync);
     };
-  }, []);
+  }, [expectedUserId]);
   async function change(event) {
+    const userId = expectedUserId;
+    if (disabled || operation.current || !userId || getCurrentUser()?.id !== userId) return;
+    const token = {};
+    operation.current = token;
     const next = Number(event.target.value);
     const previous = seconds;
-    setSeconds(next);
+    const current = () => alive.current && operation.current === token && identity.current === userId && getCurrentUser()?.id === userId;
+    setSeconds(next); setBusy(true); setError('');
     try {
-      await saveAdminRefresh(next);
-      setError('');
-    } catch {
-      setSeconds(previous);
-      setError('تعذر حفظ التفضيل في حسابك.');
+      const saved = await (savePreference ? savePreference(next) : saveAdminRefresh(next, userId));
+      if (current()) setSeconds(saved === false ? previous : Number(saved?.adminRefreshSeconds ?? next));
+    } catch (failure) {
+      if (current()) {
+        setSeconds(previous);
+        setError(failure?.message === 'SESSION_CHANGED' ? 'تغيّرت جلسة الدخول. أعد فتح الإعدادات.' : 'تعذر حفظ مدة التحديث. تحقق من الاتصال ثم أعد المحاولة.');
+      }
+    } finally {
+      if (operation.current === token) {
+        operation.current = null;
+        if (alive.current && identity.current === userId && getCurrentUser()?.id === userId) setBusy(false);
+      }
     }
   }
-  return <div className="admin-control-refresh-setting"><label htmlFor="admin-refresh-interval"><span className="admin-setting-icon"><RefreshCw /></span><span><strong>التحديث التلقائي</strong><small>تحديث البيانات أثناء فتح اللوحة.</small></span><select id="admin-refresh-interval" value={seconds} onChange={change}><option value={0}>يدوي</option><option value={30}>كل 30 ثانية</option><option value={60}>كل دقيقة</option><option value={300}>كل 5 دقائق</option></select></label>{error && <p role="alert" className="admin-control-message error">{error}</p>}</div>;
+  return <div className="admin-control-refresh-setting"><label htmlFor="admin-refresh-interval"><span className="admin-setting-icon"><RefreshCw /></span><span><strong>التحديث التلقائي</strong><small>تحديث البيانات أثناء فتح اللوحة.</small></span><select id="admin-refresh-interval" value={seconds} disabled={disabled || busy} onChange={change}><option value={0}>يدوي</option><option value={30}>كل 30 ثانية</option><option value={60}>كل دقيقة</option><option value={300}>كل 5 دقائق</option></select></label>{busy && <p role="status">جارٍ حفظ مدة التحديث…</p>}{error && <p role="alert" className="admin-control-message error">{error}</p>}</div>;
 }
 
 export function AdminNotificationCenter({ onClose }) {

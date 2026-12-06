@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { useLocation } from "react-router-dom";
+import { createPortal } from "react-dom";
 import { getCurrentUser } from "./auth/authStore.js";
 import { getUserPreferencesCacheKey, loadCurrentUserPreferences, readCachedUserPreferences } from "./lib/userPreferences.js";
 
@@ -86,6 +87,11 @@ function RouteTransition() {
     if (finishTimerRef.current) window.clearTimeout(finishTimerRef.current);
 
     if (frameRef.current) window.cancelAnimationFrame(frameRef.current);
+    if (readTibyanSettings().reducedMotion || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      setShowIntro(false);
+      setIntroClosing(false);
+      return undefined;
+    }
 
     /*
       نبدأ شاشة الانتقال في إطار رسم مستقل. هذا يمنع تجميد النقر
@@ -1259,6 +1265,7 @@ async function applyTibyanLanguageToApplication(
 function GlobalTibyanSettings({ pathname }) {
   const [settings, setSettings] = useState(readTibyanSettings);
   const [privacyLocked, setPrivacyLocked] = useState(false);
+  const privacyContinueRef = useRef(null);
   const translatorRef = useRef(null);
   const mutationTimerRef = useRef(null);
 
@@ -1296,7 +1303,13 @@ function GlobalTibyanSettings({ pathname }) {
 
       if (!userId) return;
 
-      const remote = await loadCurrentUserPreferences();
+      let remote;
+      try {
+        remote = await loadCurrentUserPreferences();
+      } catch {
+        // An account change invalidates the old load; keep this account's cached appearance.
+        return;
+      }
       if (
         active &&
         currentRequest === requestId &&
@@ -1491,40 +1504,57 @@ function GlobalTibyanSettings({ pathname }) {
 
   useEffect(() => {
     if (!settings.lockOnBackground) {
+      document.documentElement.classList.remove("tibyan-privacy-covered");
       setPrivacyLocked(false);
       return undefined;
     }
-
-    let leftApp = false;
-
-    const onVisibility = () => {
-      if (document.hidden) {
-        leftApp = true;
-      } else if (leftApp) {
-        setPrivacyLocked(true);
-        leftApp = false;
-      }
+    const cover = () => {
+      if (!getCurrentUser()?.id) return;
+      // Cover immediately, without waiting for a background React render.
+      document.documentElement.classList.add("tibyan-privacy-covered");
+      setPrivacyLocked(true);
     };
-
+    const onVisibility = () => { if (document.hidden) cover(); };
     document.addEventListener("visibilitychange", onVisibility);
-
+    window.addEventListener("pagehide", cover);
+    if (document.hidden) cover();
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", cover);
+      document.documentElement.classList.remove("tibyan-privacy-covered");
     };
   }, [settings.lockOnBackground]);
 
+  useEffect(() => {
+    if (!privacyLocked) return undefined;
+    const previousFocus = document.activeElement;
+    const focusContinue = () => { if (!document.hidden) privacyContinueRef.current?.focus(); };
+    const trapFocus = (event) => {
+      if (event.key === "Tab") { event.preventDefault(); event.stopImmediatePropagation(); privacyContinueRef.current?.focus(); }
+      if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    focusContinue();
+    document.addEventListener("visibilitychange", focusContinue);
+    document.addEventListener("keydown", trapFocus, true);
+    return () => {
+      document.removeEventListener("visibilitychange", focusContinue);
+      document.removeEventListener("keydown", trapFocus, true);
+      if (previousFocus?.isConnected && !document.hidden) previousFocus.focus?.();
+    };
+  }, [privacyLocked]);
+
   return (
     <>
-      {privacyLocked && (
-        <div className="tibyan-global-privacy-lock">
+      {privacyLocked && createPortal(
+        <div className="tibyan-global-privacy-lock" role="dialog" aria-modal="true" aria-labelledby="tibyan-privacy-title">
           <div>
-            <strong>تبيان محمي</strong>
+            <strong id="tibyan-privacy-title">محتوى تبيان مخفي</strong>
             <small>تم إخفاء محتوى التطبيق لحماية خصوصيتك.</small>
-            <button type="button" onClick={() => setPrivacyLocked(false)}>
+            <button ref={privacyContinueRef} type="button" onClick={() => { document.documentElement.classList.remove("tibyan-privacy-covered"); setPrivacyLocked(false); }}>
               متابعة
             </button>
           </div>
-        </div>
+        </div>, document.body
       )}
 
       <style data-tibyan-global-control="true">{`
@@ -1706,6 +1736,16 @@ function GlobalTibyanSettings({ pathname }) {
           user-select: none !important;
         }
 
+        html.tibyan-privacy-covered #root > :not(.tibyan-global-privacy-lock):not(style),
+        html.tibyan-privacy-covered #root > :not(.tibyan-global-privacy-lock):not(style) *,
+        html.tibyan-privacy-covered body > :not(#root):not(.tibyan-global-privacy-lock):not(script):not(style),
+        html.tibyan-privacy-covered body > :not(#root):not(.tibyan-global-privacy-lock):not(script):not(style) * {
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
+
+        html.tibyan-privacy-covered body { overflow: hidden; }
+
         .tibyan-global-privacy-lock {
           position: fixed;
           inset: 0;
@@ -1765,6 +1805,8 @@ function GlobalTibyanSettings({ pathname }) {
 
 function AppContent() {
   const location = useLocation();
+  const selectedPatientChat = /^\/main\/follow-up\/(consultation|conversation|order|search)\/[^/]+\/?$/.test(location.pathname)
+    || (location.pathname.replace(/\/$/, "") === "/main/facility-bookings" && Boolean(new URLSearchParams(location.search).get("chat")));
 
   const hideBottomNavigation = [
     "/login",
@@ -1775,6 +1817,7 @@ function AppContent() {
     "/main/settings",
     "/admin/login",
   ].includes(location.pathname)
+    || selectedPatientChat
     || location.pathname.startsWith("/doctor/")
     || location.pathname === "/admin"
     || location.pathname.startsWith("/admin/")

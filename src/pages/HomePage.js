@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import TibyanHeader from "../components/TibyanHeader";
 import { supabase } from "../lib/supabaseClient";
+import { getCurrentUser } from "../auth/authStore.js";
+import { readCachedUserPreferences } from "../lib/userPreferences.js";
+import { businessDate, BUSINESS_TIME_ZONE } from "../lib/businessDate.js";
 
 
 function ArrowIcon(props) {
@@ -370,7 +373,7 @@ function emptyDailyReports() {
 
 async function fetchDailyReports() {
   const { data, error } = await supabase.rpc('get_my_home_summary', {
-    p_day: new Date().toISOString().slice(0, 10),
+    p_day: businessDate(),
   });
   if (error) throw error;
   const base = emptyDailyReports();
@@ -380,15 +383,56 @@ async function fetchDailyReports() {
       count: Number(item.count || 0),
       completed: Number(item.completed || 0),
       pending: Number(item.pending || 0),
-      updatedAt: item.updatedAt ? new Date(item.updatedAt).toLocaleString('ar-SA') : '',
+      updatedAt: item.updatedAt ? new Date(item.updatedAt).toLocaleString('ar-SA', { timeZone: BUSINESS_TIME_ZONE }) : '',
     };
   }
   return base;
 }
 
+let homeStylesPromise = null;
+
+function ensureHomeStyles() {
+  if (window.tailwind) return Promise.resolve();
+  if (homeStylesPromise) return homeStylesPromise;
+  // A script from a failed/previous visit cannot emit its load event again.
+  document.getElementById("tibyan-tailwind-cdn")?.remove();
+  const script = document.createElement("script");
+  script.id = "tibyan-tailwind-cdn";
+  script.src = "https://cdn.tailwindcss.com";
+  script.async = true;
+  homeStylesPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      script.removeEventListener("load", onLoad);
+      script.removeEventListener("error", onError);
+      if (error) { script.remove(); reject(error); }
+      else resolve();
+    };
+    const onLoad = () => finish(window.tailwind ? null : new Error("STYLES_UNAVAILABLE"));
+    const onError = () => finish(new Error("STYLES_UNAVAILABLE"));
+    const timeout = window.setTimeout(onError, 15000);
+    script.addEventListener("load", onLoad);
+    script.addEventListener("error", onError);
+    document.head.appendChild(script);
+  }).then(
+    () => { homeStylesPromise = null; },
+    error => { homeStylesPromise = null; throw error; },
+  );
+  return homeStylesPromise;
+}
+
 export default function HomePage() {
   const navigate = useNavigate();
   const [stylesReady, setStylesReady] = useState(Boolean(window.tailwind));
+  const [stylesError, setStylesError] = useState("");
+  const [stylesAttempt, setStylesAttempt] = useState(0);
+  const [reportsError, setReportsError] = useState("");
+  const [hasReportData, setHasReportData] = useState(false);
+  const reportRequestRef = useRef(0);
+  const mountedRef = useRef(false);
   const [dailyReports, setDailyReports] = useState(() => emptyDailyReports());
   const [reportsLoading, setReportsLoading] = useState(false);
   const [activeReport, setActiveReport] = useState("all");
@@ -409,64 +453,80 @@ export default function HomePage() {
     : 0;
 
   async function refreshDailyReports() {
+    const ownerId = getCurrentUser()?.id;
+    if (!ownerId || !mountedRef.current) return;
+    const requestId = ++reportRequestRef.current;
+    const isCurrent = () => mountedRef.current && reportRequestRef.current === requestId && getCurrentUser()?.id === ownerId;
     setReportsLoading(true);
+    setReportsError("");
     try {
       const next = await fetchDailyReports();
+      if (!isCurrent()) return;
       setDailyReports(next);
+      setHasReportData(true);
       window.__TIBYAN_HOME_SUMMARY__ = next;
     } catch (error) {
+      if (isCurrent()) setReportsError("تعذر تحديث التقارير. تحقق من الاتصال ثم أعد المحاولة.");
       console.error('تعذر تحميل ملخص الصفحة الرئيسية:', error);
     } finally {
-      setReportsLoading(false);
+      if (isCurrent()) setReportsLoading(false);
     }
   }
 
   useEffect(() => {
+    mountedRef.current = true;
+    let ownerId = getCurrentUser()?.id || null;
     void refreshDailyReports();
+    const refresh = () => { if (!document.hidden) void refreshDailyReports(); };
+    const background = () => { if (readCachedUserPreferences().autoSync !== false) refresh(); };
+    window.addEventListener("online", background);
+    window.addEventListener("focus", background);
+    window.addEventListener("tibyan:data-refresh", refresh);
+    const authChanged = () => {
+      const nextOwnerId = getCurrentUser()?.id || null;
+      if (nextOwnerId === ownerId) return;
+      ownerId = nextOwnerId; reportRequestRef.current += 1;
+      setDailyReports(emptyDailyReports()); setHasReportData(false); setReportsError(""); setReportsLoading(false);
+      delete window.__TIBYAN_HOME_SUMMARY__;
+      if (ownerId) void refreshDailyReports();
+    };
+    window.addEventListener("tibyan:auth-changed", authChanged);
+    return () => {
+      mountedRef.current = false;
+      reportRequestRef.current += 1;
+      window.removeEventListener("online", background);
+      window.removeEventListener("focus", background);
+      window.removeEventListener("tibyan:data-refresh", refresh);
+      window.removeEventListener("tibyan:auth-changed", authChanged);
+    };
   }, []);
 
   useEffect(() => {
     document.title = "تبيان - الصفحة الرئيسية";
-
-    const finishLoading = () => {
-      window.setTimeout(() => setStylesReady(true), 120);
-    };
-
-    if (window.tailwind) {
-      finishLoading();
-      return undefined;
-    }
-
-    const scriptId = "tibyan-tailwind-cdn";
-    let script = document.getElementById(scriptId);
-
-    if (!script) {
-      script = document.createElement("script");
-      script.id = scriptId;
-      script.src = "https://cdn.tailwindcss.com";
-      script.async = true;
-      document.head.appendChild(script);
-    }
-
-    script.addEventListener("load", finishLoading);
-    script.addEventListener("error", finishLoading);
-
-    return () => {
-      script?.removeEventListener("load", finishLoading);
-      script?.removeEventListener("error", finishLoading);
-    };
-  }, []);
+    let active = true;
+    let readyTimer;
+    setStylesError("");
+    void ensureHomeStyles().then(() => {
+      if (!active) return;
+      readyTimer = window.setTimeout(() => { if (active) setStylesReady(true); }, 120);
+    }).catch(() => {
+      if (active) setStylesError("تعذر تحميل تنسيق الصفحة. تحقق من الاتصال ثم أعد المحاولة.");
+    });
+    return () => { active = false; window.clearTimeout(readyTimer); };
+  }, [stylesAttempt]);
 
 
   useEffect(() => {
     if (!stylesReady) return undefined;
 
-    const targetId = sessionStorage.getItem("tibyan-scroll-target");
+    let targetId;
+    try {
+      targetId = sessionStorage.getItem("tibyan-scroll-target");
+      if (targetId) sessionStorage.removeItem("tibyan-scroll-target");
+    } catch { return undefined; }
     if (!targetId) return undefined;
-
-    sessionStorage.removeItem("tibyan-scroll-target");
     const timer = window.setTimeout(() => {
-      document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth" });
+      document.getElementById(targetId)?.scrollIntoView({ behavior: window.__TIBYAN_SETTINGS__?.reducedMotion || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth" });
     }, 180);
 
     return () => window.clearTimeout(timer);
@@ -498,9 +558,14 @@ export default function HomePage() {
                 border: "6px solid rgba(8,118,217,.12)",
                 borderTopColor: "#0876d9",
                 animation: "tibyanHomeLoader .8s linear infinite",
+                display: stylesError ? "none" : "block",
               }}
             />
-            <strong>جارٍ تجهيز الصفحة الرئيسية...</strong>
+            <strong>{stylesError ? "تعذر تجهيز الصفحة الرئيسية" : "جارٍ تجهيز الصفحة الرئيسية..."}</strong>
+            {stylesError && <div role="alert" style={{ maxWidth: 420, padding: 16, lineHeight: 1.8 }}>
+              <p>{stylesError}</p>
+              <button type="button" onClick={() => setStylesAttempt(value => value + 1)} style={{ padding: "10px 20px", border: 0, borderRadius: 12, background: "#0876d9", color: "white", font: "inherit", cursor: "pointer" }}>إعادة المحاولة</button>
+            </div>}
             <style>{`@keyframes tibyanHomeLoader { to { transform: rotate(360deg); } }`}</style>
           </div>
         </main>
@@ -646,12 +711,13 @@ export default function HomePage() {
 
             <div className="daily-overall-progress" style={{ "--overall-progress": `${dailyCompletionRate * 3.6}deg` }}>
               <div>
-                <strong>{dailyCompletionRate}%</strong>
+                <strong>{hasReportData ? `${dailyCompletionRate}%` : "—"}</strong>
                 <span>الإنجاز العام</span>
               </div>
             </div>
           </div>
 
+          {reportsError && <p role="alert" style={{ padding: 14, borderRadius: 12, color: "#8f2635", background: "#fff0f2", lineHeight: 1.8 }}>{reportsError}{hasReportData ? " المعروض هو آخر بيانات تم تحميلها بنجاح." : " بيانات التقارير غير متاحة حاليًا."}</p>}
           <div className="daily-summary-grid">
             {[
               ["إجمالي العمليات", dailyReportOverview.total, "جميع خدمات تبيان", "total"],
@@ -662,7 +728,7 @@ export default function HomePage() {
                 <span className="daily-summary-symbol"><ReportIcon /></span>
                 <div>
                   <small>{label}</small>
-                  <strong>{value}</strong>
+                  <strong>{hasReportData ? value : "—"}</strong>
                   <p>{hint}</p>
                 </div>
               </article>
@@ -702,7 +768,7 @@ export default function HomePage() {
                 </button>
               ))}
             </div>
-            <span className="daily-live-state"><i /> بيانات اليوم</span>
+            <span className="daily-live-state"><i /> {reportsError ? "تعذر تحديث البيانات" : reportsLoading ? "جارٍ تحديث البيانات" : "بيانات اليوم بتوقيت الرياض"}</span>
           </div>
 
           <div className="daily-reports-grid">
@@ -729,29 +795,29 @@ export default function HomePage() {
                         <h3>{label}</h3>
                       </div>
                       <span className={`daily-report-health ${completionRate >= 75 ? "excellent" : completionRate >= 40 ? "steady" : "starting"}`}>
-                        {completionRate >= 75 ? "ممتاز" : completionRate >= 40 ? "مستقر" : "بداية اليوم"}
+                        {!hasReportData ? "بانتظار البيانات" : completionRate >= 75 ? "ممتاز" : completionRate >= 40 ? "مستقر" : "بداية اليوم"}
                       </span>
                     </div>
 
                     <div className="daily-report-body">
                       <div className="daily-report-ring">
                         <div>
-                          <strong>{completionRate}%</strong>
+                          <strong>{hasReportData ? `${completionRate}%` : "—"}</strong>
                           <span>مكتمل</span>
                         </div>
                       </div>
 
                       <div className="daily-report-primary">
                         <small>إجمالي عمليات اليوم</small>
-                        <strong>{count}</strong>
-                        <span>{count === 0 ? "لا توجد عمليات مسجلة" : "عملية مسجلة حتى الآن"}</span>
+                        <strong>{hasReportData ? count : "—"}</strong>
+                        <span>{!hasReportData ? "بانتظار تحميل البيانات" : count === 0 ? "لا توجد عمليات مسجلة" : "عملية مسجلة حتى الآن"}</span>
                       </div>
                     </div>
 
                     <div className="daily-report-metrics">
-                      <div className="is-completed"><i /><span>مكتملة</span><b>{completed}</b></div>
-                      <div className="is-pending"><i /><span>قيد المتابعة</span><b>{pending}</b></div>
-                      <div className="is-remaining"><i /><span>أخرى</span><b>{remaining}</b></div>
+                      <div className="is-completed"><i /><span>مكتملة</span><b>{hasReportData ? completed : "—"}</b></div>
+                      <div className="is-pending"><i /><span>قيد المتابعة</span><b>{hasReportData ? pending : "—"}</b></div>
+                      <div className="is-remaining"><i /><span>أخرى</span><b>{hasReportData ? remaining : "—"}</b></div>
                     </div>
 
                     <div className="daily-report-progress" aria-label={`نسبة الإنجاز ${completionRate}%`}>

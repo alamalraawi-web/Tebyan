@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { SecureAttachment } from '../PatientFollowupPage.js';
 import { Link } from 'react-router-dom';
 import {
   Ban,
@@ -35,7 +36,9 @@ export default function PharmacyPrescriptions() {
   const [active, setActive] = useState('all');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState(null);
-  const [note, setNote] = useState('');
+  const [notesById,setNotesById]=useState({});
+  const [reviewSaving,setReviewSaving]=useState(false),[reviewError,setReviewError]=useState('');
+  const reviewLock=useRef(false);
 
   const prescriptions = useMemo(() => data.orders
     .filter((order) => order.prescription)
@@ -56,22 +59,23 @@ export default function PharmacyPrescriptions() {
     });
   }, [active, prescriptions, search]);
 
-  const selected = prescriptions.find((item) => item.id === selectedId) || filtered[0] || null;
+  const selected = filtered.find(item=>item.id===selectedId) || filtered[0] || null;
+  const selectedKey=selected?.dbId||selected?.id||'';
+  const note=Object.prototype.hasOwnProperty.call(notesById,selectedKey)?notesById[selectedKey]:(selected?.note||'');
   const counts = Object.keys(PRESCRIPTION_STATUSES).reduce((result, key) => ({
     ...result,
     [key]: prescriptions.filter((item) => item.status === key).length,
   }), {});
 
-  function updatePrescription(prescription, status) {
-    updateOrder(prescription.order.id, (order) => ({
-      ...order,
-      prescription: {
-        ...order.prescription,
-        status,
-        note: note.trim() || order.prescription.note,
-      },
-    }));
-    setNote('');
+  async function updatePrescription(prescription, status) {
+    if(reviewLock.current||!prescription||(status==='approved'&&!prescription.filePath))return;
+    const key=prescription.dbId||prescription.id,submittedNote=note.trim();
+    reviewLock.current=true;setReviewSaving(true);setReviewError('');
+    try {
+      const saved=await updateOrder(prescription.order.id, order=>({...order,prescription:{...order.prescription,status,note:submittedNote}}));
+      if(!saved){setReviewError('تعذر حفظ المراجعة. احتُفظ بالملاحظة لإعادة المحاولة.');return;}
+      setNotesById(current=>{const next={...current};delete next[key];return next;});
+    }finally{reviewLock.current=false;setReviewSaving(false);}
   }
 
   return (
@@ -115,7 +119,7 @@ export default function PharmacyPrescriptions() {
                 >
                   <span className="pharmacy-rx-mini-preview"><strong>℞</strong><i /></span>
                   <div>
-                    <header><strong>{prescription.order.customer.name}</strong><span className={`pharmacy-badge tone-${meta.tone}`}>{meta.label}</span></header>
+                    <header><strong data-tibyan-sensitive-preview="true">{prescription.order.customer.name}</strong><span className={`pharmacy-badge tone-${meta.tone}`}>{meta.label}</span></header>
                     <p>{prescription.id} · {prescription.order.id}</p>
                     <small>{prescription.doctor} · {formatDate(prescription.date)}</small>
                   </div>
@@ -139,21 +143,15 @@ export default function PharmacyPrescriptions() {
               </header>
 
               <div className="pharmacy-prescription-detail-grid">
-                <div className="pharmacy-rx-large-preview">
-                  <div className="rx-preview-top"><span>+</span><div><strong>وصفة طبية</strong><small>Medical Prescription</small></div></div>
-                  <div className="rx-preview-patient"><span>{selected.order.customer.name}</span><span>{formatDate(selected.date)}</span></div>
-                  <strong className="rx-preview-symbol">℞</strong>
-                  <div className="rx-preview-lines">
-                    {selected.order.medicines.map((medicine) => <p key={medicine.id}>{medicine.name} — {medicine.concentration}</p>)}
-                  </div>
-                  <div className="rx-preview-sign"><small>الطبيب</small><strong>{selected.doctor}</strong></div>
-                  <button type="button"><ZoomIn /> عرض بحجم أكبر</button>
+                <div className="pharmacy-rx-large-preview" data-tibyan-sensitive-preview="true">
+                  <div className="rx-preview-top"><span>+</span><div><strong>ملف الوصفة الأصلي</strong><small>راجع المستند قبل اعتماد الوصفة</small></div></div>
+                  {selected.filePath?<SecureAttachment bucket="prescriptions" path={selected.filePath} name={selected.fileName||'الوصفة الطبية'} preview/>:<p role="alert" className="tf-error">لا يوجد ملف وصفة قابل للمراجعة. اطلب إرفاق الملف الأصلي قبل الاعتماد.</p>}
                 </div>
 
                 <div className="pharmacy-rx-review-info">
                   <section>
                     <h3><UserRound /> بيانات الوصفة</h3>
-                    <dl>
+                    <dl data-tibyan-sensitive-preview="true">
                       <div><dt>المريض</dt><dd>{selected.order.customer.name}</dd></div>
                       <div><dt>العمر</dt><dd>{selected.order.customer.age || 'غير مسجل'} سنة</dd></div>
                       <div><dt>الطبيب</dt><dd>{selected.doctor}</dd></div>
@@ -165,7 +163,7 @@ export default function PharmacyPrescriptions() {
 
                   <section>
                     <h3><ClipboardCheck /> الأدوية المكتوبة</h3>
-                    <div className="pharmacy-rx-medicines">
+                    <div className="pharmacy-rx-medicines" data-tibyan-sensitive-preview="true">
                       {selected.order.medicines.map((medicine) => (
                         <div key={medicine.id}><span>Rx</span><div><strong>{medicine.name}</strong><small>{medicine.concentration} · الكمية {medicine.quantity}</small></div></div>
                       ))}
@@ -174,15 +172,16 @@ export default function PharmacyPrescriptions() {
 
                   <label className="pharmacy-rx-note">
                     <span>ملاحظة المراجعة</span>
-                    <textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder={selected.note || 'دوّن ملاحظة مختصرة...'} />
+                    <textarea value={note} disabled={reviewSaving} onChange={event=>setNotesById(current=>({...current,[selectedKey]:event.target.value}))} placeholder="دوّن ملاحظة مختصرة..." />
                   </label>
                 </div>
               </div>
 
+              {reviewError&&<p className="tf-error" role="alert">{reviewError}</p>}
               <footer className="pharmacy-rx-actions-bar">
-                <button type="button" className="pharmacy-btn pharmacy-btn-success" onClick={() => updatePrescription(selected, 'approved')}><CheckCircle2 /> اعتماد الوصفة</button>
-                <button type="button" className="pharmacy-btn pharmacy-btn-soft" onClick={() => updatePrescription(selected, 'clarification')}><MessageSquareText /> طلب توضيح</button>
-                <button type="button" className="pharmacy-btn pharmacy-btn-danger" onClick={() => updatePrescription(selected, 'rejected')}><Ban /> رفض الوصفة</button>
+                <button type="button" disabled={reviewSaving||!selected.filePath} className="pharmacy-btn pharmacy-btn-success" onClick={() => updatePrescription(selected, 'approved')}><CheckCircle2 /> اعتماد الوصفة</button>
+                <button type="button" disabled={reviewSaving} className="pharmacy-btn pharmacy-btn-soft" onClick={() => updatePrescription(selected, 'clarification')}><MessageSquareText /> طلب توضيح</button>
+                <button type="button" disabled={reviewSaving} className="pharmacy-btn pharmacy-btn-danger" onClick={() => updatePrescription(selected, 'rejected')}><Ban /> رفض الوصفة</button>
                 <Link className="pharmacy-btn pharmacy-btn-ghost-dark" to={`/pharmacy/orders/${selected.order.id}`}>فتح الطلب <ChevronLeft /></Link>
               </footer>
             </>

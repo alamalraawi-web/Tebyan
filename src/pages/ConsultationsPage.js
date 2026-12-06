@@ -1,3 +1,4 @@
+import { businessDate } from '../lib/businessDate.js';
 import { announceRefresh, friendlyError, followupHref } from '../followup/model.js';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -221,7 +222,7 @@ export default function ConsultationsPage({ onSubmit, supportPhone = "", bottomN
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    localStorage.setItem(draftKey, JSON.stringify(form));
+    try { localStorage.setItem(draftKey, JSON.stringify(form)); } catch { /* Continue with the in-memory draft when device storage is unavailable. */ }
   }, [form]);
 
   useEffect(() => {
@@ -370,7 +371,7 @@ export default function ConsultationsPage({ onSubmit, supportPhone = "", bottomN
       if (match[3] === 'ص' && hour === 12) hour = 0;
       return `${String(hour).padStart(2,'0')}:${minute}`;
     };
-    const scheduledDate = form.service === 'instant' ? new Date().toISOString().slice(0,10) : form.date;
+    const scheduledDate = form.service === 'instant' ? businessDate() : form.date;
     const payload = {
       patient_user_id: current.id,
       patient_name: form.patientName.trim(), patient_phone: form.phone.trim(), patient_age: Number(form.age), patient_gender: form.gender,
@@ -393,7 +394,7 @@ export default function ConsultationsPage({ onSubmit, supportPhone = "", bottomN
       if(appointmentError)throw appointmentError;
       setBookingId(appointment.id);announceRefresh();
       if (typeof onSubmit === "function") await onSubmit({ ...payload, appointment });
-      if (typeof window !== "undefined") localStorage.removeItem(draftKey);
+      if (typeof window !== "undefined") { try {localStorage.removeItem(draftKey);} catch {} }
       setBooking(appointment.booking_number); setStage("done"); scrollTop();
     } catch (e) {
       setError(friendlyError(e));
@@ -435,7 +436,7 @@ export default function ConsultationsPage({ onSubmit, supportPhone = "", bottomN
         <div className="cx-print-footer-feature"><LocationPrintIcon /><strong>مواعيد أكثر دقة</strong></div>
       </div>
     </div>
-    <div className="cx-success-icon">✓</div><span className="cx-badge">تم حفظ طلب الموعد</span><h1>طلبك بانتظار تأكيد مقدم الخدمة</h1><p>الرد وتحديث الحالة يصلان إلى إشعارات حسابك داخل تبيان.</p><div className="cx-ticket"><small>رقم الحجز</small><strong>{booking}</strong><div><span>{service?.title}</span><span>{doctor?.name || lab?.name}</span><span>{form.date || "اليوم"} • {form.time}</span><span>الإجمالي: {total} ر.س</span></div></div><div className="cx-success-actions"><button className="cx-primary" onClick={() => navigate(followupHref('appointment',bookingId))}>فتح متابعة الموعد والاستشارة</button><button className="cx-primary" onClick={() => { setForm(INITIAL); setStage("service"); setBooking("");setBookingId('');submitAttempt.current=null; }}>حجز خدمة جديدة</button><button className="cx-back" onClick={() => typeof window !== "undefined" && window.print()}>طباعة التأكيد</button></div>
+    <div className="cx-success-icon">✓</div><span className="cx-badge">تم حفظ طلب الموعد</span><h1>طلبك بانتظار تأكيد مقدم الخدمة</h1><p>الرد وتحديث الحالة يصلان إلى إشعارات حسابك داخل تبيان.</p><div className="cx-ticket" data-tibyan-sensitive-preview="true"><small>رقم الحجز</small><strong>{booking}</strong><div><span>{service?.title}</span><span>{doctor?.name || lab?.name}</span><span>{form.date || "اليوم"} • {form.time}</span><span>الإجمالي: {total} ر.س</span></div></div><div className="cx-success-actions"><button className="cx-primary" onClick={() => navigate(followupHref('appointment',bookingId))}>فتح متابعة الموعد والاستشارة</button><button className="cx-primary" onClick={() => { setForm(INITIAL); setStage("service"); setBooking("");setBookingId('');submitAttempt.current=null; }}>حجز خدمة جديدة</button><button className="cx-back" onClick={() => typeof window !== "undefined" && window.print()}>طباعة التأكيد</button></div>
   </section></div><Styles /></main></>;
 
   return <><TibyanHeader /><main dir="rtl" className={`cx-root ${largeText ? "cx-large-text" : ""}`} style={{ "--cx-bottom-nav-height": `${bottomNavHeight}px` }}><div className="cx-shell">
@@ -481,7 +482,7 @@ export default function ConsultationsPage({ onSubmit, supportPhone = "", bottomN
         {stage === "details" && <><div className="cx-heading"><span>تفاصيل الموعد</span><h2>بقيت معلومات بسيطة</h2><p>لن نطلب إلا ما يحتاجه مقدم الخدمة لإكمال الموعد بأمان.</p></div>
           {form.service !== "clinic" && form.service !== "lab" && <div className="cx-block"><h3>طريقة التواصل المطلوبة</h3><p className="tf-muted">الرسائل داخل تبيان متاحة. اختيار الفيديو أو الصوت يسجل تفضيلك فقط؛ الاتصال المباشر يحتاج خدمة مكالمات منفصلة.</p><div className="cx-choice-row">{[["video","مكالمة فيديو","▣"],["chat","محادثة كتابية","▤"],["voice","اتصال صوتي","◖"]].map(([id,title,icon]) => <button key={id} className={form.channel === id ? "active" : ""} onClick={() => update("channel", id)}><span>{icon}</span><b>{title}</b></button>)}</div></div>}
           {form.service === "lab" && <div className="cx-block"><h3>طريقة أخذ العينة</h3><div className="cx-choice-row two">{[["branch","زيارة المختبر","⌂"],["home","زيارة منزلية","⌖"]].map(([id,title,icon]) => <button key={id} className={form.visitMode === id ? "active" : ""} onClick={() => update("visitMode", id)}><span>{icon}</span><b>{title}</b></button>)}</div></div>}
-          <div className="cx-form-grid"><div className="cx-field"><label>الحجز لمن؟</label><select value={form.relation} onChange={e => update("relation", e.target.value)}><option value="self">لي شخصياً</option><option value="child">لابني / ابنتي</option><option value="family">لأحد أفراد الأسرة</option><option value="other">لشخص آخر</option></select></div><div className="cx-field"><label>اسم المريض</label><input value={form.patientName} onChange={e => update("patientName", e.target.value)} placeholder="الاسم الثلاثي" autoComplete="name" /></div><div className="cx-field"><label>رقم الهاتف</label><input value={form.phone} onChange={e => update("phone", e.target.value)} placeholder="مثال: 777000000" inputMode="tel" autoComplete="tel" /></div><div className="cx-field"><label>العمر</label><input value={form.age} onChange={e => update("age", e.target.value)} placeholder="العمر" type="number" min="1" max="120" /></div><div className="cx-field"><label>الجنس</label><select value={form.gender} onChange={e => update("gender", e.target.value)}><option value="">اختر</option><option value="male">ذكر</option><option value="female">أنثى</option></select></div><div className="cx-field"><label>التأمين <small>اختياري</small></label><select value={form.insurance} onChange={e => update("insurance", e.target.value)}><option value="none">بدون تأمين</option><option value="private">تأمين خاص</option><option value="company">تأمين جهة العمل</option></select></div>{form.service !== "instant" && <div className="cx-field"><label>تاريخ الموعد</label><input type="date" min={new Date().toISOString().split("T")[0]} value={form.date} onChange={e => update("date", e.target.value)} /></div>}</div>
+          <div className="cx-form-grid"><div className="cx-field"><label>الحجز لمن؟</label><select value={form.relation} onChange={e => update("relation", e.target.value)}><option value="self">لي شخصياً</option><option value="child">لابني / ابنتي</option><option value="family">لأحد أفراد الأسرة</option><option value="other">لشخص آخر</option></select></div><div className="cx-field"><label>اسم المريض</label><input value={form.patientName} onChange={e => update("patientName", e.target.value)} placeholder="الاسم الثلاثي" autoComplete="name" /></div><div className="cx-field"><label>رقم الهاتف</label><input value={form.phone} onChange={e => update("phone", e.target.value)} placeholder="مثال: 777000000" inputMode="tel" autoComplete="tel" /></div><div className="cx-field"><label>العمر</label><input value={form.age} onChange={e => update("age", e.target.value)} placeholder="العمر" type="number" min="1" max="120" /></div><div className="cx-field"><label>الجنس</label><select value={form.gender} onChange={e => update("gender", e.target.value)}><option value="">اختر</option><option value="male">ذكر</option><option value="female">أنثى</option></select></div><div className="cx-field"><label>التأمين <small>اختياري</small></label><select value={form.insurance} onChange={e => update("insurance", e.target.value)}><option value="none">بدون تأمين</option><option value="private">تأمين خاص</option><option value="company">تأمين جهة العمل</option></select></div>{form.service !== "instant" && <div className="cx-field"><label>تاريخ الموعد</label><input type="date" min={businessDate()} value={form.date} onChange={e => update("date", e.target.value)} /></div>}</div>
           <div className="cx-field"><label>الوقت المطلوب — يؤكده مقدم الخدمة</label><input type="time" value={form.time} onChange={e=>update("time",e.target.value)}/><small>هذا اختيارك المطلوب، وليس موعدًا مؤكدًا قبل رد مقدم الخدمة.</small></div>
           {form.service === "instant" && <div className="cx-field"><label>ما الذي تشعر به؟</label><textarea value={form.symptoms} maxLength={500} onChange={e => update("symptoms", e.target.value)} placeholder="مثال: صداع وارتفاع حرارة منذ يومين، ولا توجد حساسية دوائية معروفة" /><small className="cx-counter">{form.symptoms.length}/500</small></div>}
           {form.service === "lab" && form.visitMode === "home" && <div className="cx-field"><label>عنوان الزيارة المنزلية</label><textarea value={form.address} onChange={e => update("address", e.target.value)} placeholder="المدينة، الحي، الشارع وأقرب علامة" /></div>}
@@ -494,7 +495,7 @@ export default function ConsultationsPage({ onSubmit, supportPhone = "", bottomN
           <ReviewRow title={form.service === "lab" ? "المختبر" : "الطبيب"} value={form.service === "lab" ? `${lab?.name} — ${form.test}` : `${doctor?.name} — ${doctor?.specialty}`} onEdit={() => setStage("provider")} />
           <ReviewRow title="المريض" value={`${form.patientName} • ${form.age} سنة • ${form.phone}`} onEdit={() => setStage("details")} />
           <ReviewRow title="الموعد" value={`${form.date || "اليوم"} • ${form.time}`} onEdit={() => setStage("details")} />
-          <ReviewRow title="طريقة الخدمة" value={form.service === "lab" ? (form.visitMode === "home" ? "زيارة منزلية" : "زيارة المختبر") : form.service === "clinic" ? "زيارة حضورية" : ({ video: "فيديو", chat: "محادثة", phone: "اتصال صوتي" }[form.channel])} onEdit={() => setStage("details")} />
+          <ReviewRow title="طريقة الخدمة" value={form.service === "lab" ? (form.visitMode === "home" ? "زيارة منزلية" : "زيارة المختبر") : form.service === "clinic" ? "زيارة حضورية" : ({ video: "فيديو", chat: "محادثة", voice: "اتصال صوتي" }[form.channel])} onEdit={() => setStage("details")} />
           <div className="cx-total"><div><span>الإجمالي المتوقع</span><small>الدفع حسب سياسة مقدم الخدمة</small></div><strong>{total} ر.س</strong></div>
           <label className="cx-consent"><input type="checkbox" checked={form.consent} onChange={e => update("consent", e.target.checked)} /><span>أوافق على إرسال بيانات الحجز الضرورية إلى مقدم الخدمة لإتمام الموعد، وأفهم أن هذه الصفحة لا تقدم تشخيصاً طبياً.</span></label>
         </div></>}

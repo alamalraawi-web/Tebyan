@@ -111,19 +111,31 @@ export async function markFollowupRead(kind,id,cutoff,visible={}) {
   }));
   window.dispatchEvent(new Event('tibyan:notifications-refresh'));
 }
-export async function sendFollowup(kind,id,messageId,body,file=null) {
+async function requireMessageSession(userId) {
+  const changed=()=>Object.assign(new Error('تغيّرت جلسة الدخول. أعد فتح المحادثة قبل المتابعة.'),{code:'SESSION_CHANGED'});
+  if(!userId||getCurrentUser()?.id!==userId)throw changed();
+  const {data,error}=await supabase.auth.getSession();
+  if(error)throw error;
+  if(getCurrentUser()?.id!==userId||data?.session?.user?.id!==userId)throw changed();
+}
+export async function sendFollowup(kind,id,messageId,body,file=null,expectedUserId=null) {
+  const actorId=expectedUserId||currentUser().id;
   let rpc = kind==='search' ? 'tibyan_reply_review_request' : 'tibyan_send_message';
   let args = kind==='search' ? {p_id:id,p_reply_id:messageId,p_body:body} : {p_kind:kind,p_id:id,p_message_id:messageId,p_body:body};
   if(file){
     if(!['order','consultation','conversation'].includes(kind))throw new Error('هذا المسار يقبل الرد النصي فقط.');
     const types={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','application/pdf':'pdf','audio/webm':'webm','audio/ogg':'ogg','audio/mpeg':'mp3','audio/mp4':'m4a'};
     if(!types[file.type]||file.size<1||file.size>10485760)throw new Error('اختر صورة أو PDF أو ملفًا صوتيًا؛ الحد الأقصى 10 ميجابايت.');
-    const path=`${currentUser().id}/${messageId}/attachment.${types[file.type]}`;
+    await requireMessageSession(actorId);
+    const path=`${actorId}/${messageId}/attachment.${types[file.type]}`;
     const upload=await supabase.storage.from('chat-attachments').upload(path,file,{upsert:false,contentType:file.type});
     if(upload.error&&!(/already exists|duplicate/i.test(upload.error.message)||Number(upload.error.statusCode)===409))throw upload.error;
     rpc='tibyan_send_attachment_message';args={...args,p_path:path,p_name:file.name,p_size:file.size,p_mime:file.type};
   }
-  await result(supabase.rpc(rpc,args)); announceRefresh();
+  await requireMessageSession(actorId);
+  await result(supabase.rpc(rpc,args));
+  await requireMessageSession(actorId);
+  announceRefresh();
 }
 export async function uploadRequestFile(file, requestId = crypto.randomUUID(), slot = 'file') {
   if (!file) return null;

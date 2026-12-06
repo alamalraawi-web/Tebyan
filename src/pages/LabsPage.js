@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import TibyanHeader from "../components/TibyanHeader";
 import { useNotifications } from "../followup/Notifications.js";
+import { getCurrentUser } from "../auth/authStore.js";
 import { SKIN_CLASSES } from "../lib/skinDiseases.js";
 import { checkPhotoQuality } from "../lib/imageQuality.js";
 import { analyzeSkinPhoto, cancelSkinAnalysis, skinDemoEnabled } from "../lib/skinAI.js";
@@ -159,6 +160,9 @@ function AccountLabsPage({ userId }) {
 
   const timelineFileRef = useRef(null);
   const videoRef = useRef(null);
+  const cameraRequestRef = useRef(0);
+  const streamRef = useRef(null);
+  const mountedRef = useRef(true);
   const canvasRef = useRef(null);
   const fileRef = useRef(null);
   const examTitleRef = useRef(null);
@@ -183,12 +187,20 @@ function AccountLabsPage({ userId }) {
       const saved = userId ? window.localStorage.getItem(`tibyan-visual-lab-records:${userId}`) : null;
       if (saved) {
         const records = JSON.parse(saved);
-        if (Array.isArray(records)) setOps(records.filter(item => item && typeof item.id === "string").map(item =>
-          item.modelVersion === "vit-skin-q8-v1" ? item : {
-            ...item, priority: "محاكاة قديمة", confidence: "—", quality: "—", status: "محاكاة قديمة",
+        if (Array.isArray(records)) setOps(records.filter(item => item && typeof item.id === "string").map(item => {
+          const clean = {
+            ...item,
+            test: typeof item.test === "string" ? item.test : "تقرير محفوظ",
+            createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
+            note: typeof item.note === "string" ? item.note : "",
+            items: Array.isArray(item.items) ? item.items.filter(value => typeof value === "string") : [],
+            classes: Array.isArray(item.classes) ? item.classes.filter(value => value && Number.isInteger(value.id) && SKIN_CLASSES[value.id] && Number.isFinite(value.score) && value.score >= 0 && value.score <= 1).map(value => ({ ...SKIN_CLASSES[value.id], score: value.score })) : [],
+          };
+          return item.modelVersion === "vit-skin-q8-v1" ? clean : {
+            ...clean, priority: "محاكاة قديمة", confidence: "—", quality: "—", status: "محاكاة قديمة",
             items: ["هذا التقرير أنشأه الإصدار القديم بمحاكاة ثابتة، وليس تحليلًا حقيقيًا."]
-          }
-        ));
+          };
+        }));
       }
       setLargeText(window.localStorage.getItem(`tibyan-large-text:${userId || "guest"}`) === "1");
     } catch {
@@ -197,15 +209,6 @@ function AccountLabsPage({ userId }) {
       setStorageReady(true);
     }
   }, [userId]);
-
-  useEffect(() => {
-    if (!storageReady || !userId) return;
-    try {
-      window.localStorage.setItem(`tibyan-visual-lab-records:${userId}`, JSON.stringify(ops));
-    } catch {
-      setError("تعذر حفظ التقارير على هذا الجهاز. قد يكون التخزين ممتلئًا أو غير متاح.");
-    }
-  }, [ops, storageReady, userId]);
 
   useEffect(() => {
     const currentViewport = document.querySelector('meta[name="viewport"]');
@@ -227,10 +230,20 @@ function AccountLabsPage({ userId }) {
   }, [largeText, storageReady, userId]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    const stopWhenHidden = () => { if (document.hidden) closeCamera(); };
+    const stopOnPageHide = () => closeCamera();
+    document.addEventListener("visibilitychange", stopWhenHidden);
+    window.addEventListener("pagehide", stopOnPageHide);
     return () => {
-      stream?.getTracks().forEach((track) => track.stop());
+      mountedRef.current = false;
+      cameraRequestRef.current += 1;
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      document.removeEventListener("visibilitychange", stopWhenHidden);
+      window.removeEventListener("pagehide", stopOnPageHide);
     };
-  }, [stream]);
+  }, []);
 
   useEffect(() => () => { runRef.current += 1; cancelSkinAnalysis(); }, []);
 
@@ -246,6 +259,7 @@ function AccountLabsPage({ userId }) {
 
   const goTo = (nextView) => {
     if (nextView !== "exam") {
+      closeCamera();
       invalidateAnalysis(); setLoading(false); setChecking(false); setStage("");
       setImg(""); setName(""); setNote(""); setQuality(null); setReport(null);
       setTimeline([]); setTimelineEnabled(false); setResearchConsent(false); setError("");
@@ -256,6 +270,7 @@ function AccountLabsPage({ userId }) {
   };
 
   const resetExam = () => {
+    closeCamera();
     setImg("");
     setName("");
     setNote("");
@@ -303,7 +318,7 @@ function AccountLabsPage({ userId }) {
     if (!skinDemoEnabled) return;
     const token=runRef.current;
     [...(files || [])].slice(0, Math.max(0, 5-timeline.length)).forEach((file, index) => {
-      if (!/^image\/(jpeg|png|webp)$/i.test(file.type) || file.size>12*1024*1024) return;
+      if (!/^image\/(jpeg|png|webp)$/i.test(file.type) || !file.size || file.size>12*1024*1024) { setError("اختر صور JPG أو PNG أو WebP بحجم لا يتجاوز 12 ميجابايت للصورة."); return; }
       const reader = new FileReader();
       reader.onload = () => {
         if (token!==runRef.current) return;
@@ -318,6 +333,7 @@ function AccountLabsPage({ userId }) {
           }
         ]);
       };
+      reader.onerror = reader.onabort = () => { if (token === runRef.current) setError("تعذرت قراءة إحدى صور المتابعة."); };
       reader.readAsDataURL(file);
     });
   };
@@ -331,28 +347,34 @@ function AccountLabsPage({ userId }) {
   };
 
   async function openCamera() {
-    if (!skinDemoEnabled) return;
-    const token=runRef.current;
+    if (!skinDemoEnabled || !mountedRef.current) return;
+    const token = runRef.current;
+    const requestId = ++cameraRequestRef.current;
     try {
-      const mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
-        audio: false
-      });
-      if (token!==runRef.current) { mediaStream.getTracks().forEach(track=>track.stop()); return; }
+      const mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+      if (!mountedRef.current || token !== runRef.current || requestId !== cameraRequestRef.current || document.hidden) {
+        mediaStream.getTracks().forEach(track => track.stop()); return;
+      }
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = mediaStream;
       setStream(mediaStream);
       setCameraOpen(true);
-      window.setTimeout(() => {
-        if (videoRef.current) videoRef.current.srcObject = mediaStream;
-      }, 80);
     } catch {
-      if(token===runRef.current) fileRef.current?.click();
+      if (mountedRef.current && token === runRef.current && requestId === cameraRequestRef.current && !document.hidden) fileRef.current?.click();
     }
   }
 
+  useEffect(() => {
+    if (!cameraOpen || !stream || !videoRef.current) return;
+    videoRef.current.srcObject = stream;
+    void videoRef.current.play().catch(() => {});
+  }, [cameraOpen, stream]);
+
   function closeCamera() {
-    stream?.getTracks().forEach((track) => track.stop());
-    setStream(null);
-    setCameraOpen(false);
+    cameraRequestRef.current += 1;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (mountedRef.current) { setStream(null); setCameraOpen(false); }
   }
 
   function capture() {
@@ -362,7 +384,9 @@ function AccountLabsPage({ userId }) {
     invalidateAnalysis(); setLoading(false); setChecking(false); setStage(""); setError(""); setResearchConsent(false);
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const context = canvas.getContext("2d");
+    if (!context) { setError("تعذر تجهيز الصورة. حاول اختيار صورة من الجهاز."); return; }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
     setImg(canvas.toDataURL("image/jpeg", 0.92));
     setName("صورة من الكاميرا");
     setQuality(null);
@@ -411,22 +435,29 @@ function AccountLabsPage({ userId }) {
     }
   }
 
+  function persistReports(next) {
+    if (!userId || getCurrentUser()?.id !== userId) {
+      setError("سجّل الدخول أولًا لحفظ التقرير ضمن حسابك."); return false;
+    }
+    try {
+      window.localStorage.setItem(`tibyan-visual-lab-records:${userId}`, JSON.stringify(next));
+      setOps(next);
+      setError("");
+      return true;
+    } catch {
+      setError("تعذر حفظ التقارير على هذا الجهاز. قد يكون التخزين ممتلئًا أو غير متاح.");
+      return false;
+    }
+  }
+
   function saveReport() {
     if (!report || ops.some(item => item.id === report.id)) return;
-    if (!userId) {
-      setError("سجّل الدخول أولًا لحفظ التقرير ضمن حسابك.");
-      return;
-    }
-    const next = [{...report, test:report.title, status:"نتيجة بحثية"}, ...ops];
-    setOps(next);
-    setError("");
+    persistReports([{ ...report, test: report.title, status: "نتيجة بحثية" }, ...ops]);
   }
 
   function deleteSavedReport() {
-    if (!selectedReport || !userId) return;
-    const next=ops.filter(item=>item.id!==selectedReport.id);
-    setOps(next);
-    setSelectedReport(null);
+    if (!selectedReport) return;
+    if (persistReports(ops.filter(item => item.id !== selectedReport.id))) setSelectedReport(null);
   }
 
   const scrollToExams = () => {
@@ -438,6 +469,11 @@ function AccountLabsPage({ userId }) {
       <TibyanHeader />
       <main dir="rtl" className={`lab ${largeText ? "largeText" : ""}`}>
       <div className="appShell">
+        {(view === "ops" || view === "reports") && (
+          <div className="pageTools">
+            <button className="backButton" onClick={() => goTo("home")}><Arrow /> العودة إلى الفحوصات</button>
+          </div>
+        )}
 
 
 
@@ -662,7 +698,7 @@ function AccountLabsPage({ userId }) {
                         <div className="timelineHeader">
                           <div><b>صور المتابعة</b><small>حافظ على نفس المسافة والإضاءة قدر الإمكان.</small></div>
                           <button onClick={() => timelineFileRef.current?.click()}><Plus /> إضافة صور</button>
-                          <input ref={timelineFileRef} hidden type="file" accept="image/*" multiple onChange={(event) => addTimelineFiles(event.target.files)} />
+                          <input ref={timelineFileRef} hidden type="file" accept="image/*" multiple onChange={(event) => { addTimelineFiles(event.target.files); event.target.value = ""; }} />
                         </div>
 
                         {timeline.length ? (

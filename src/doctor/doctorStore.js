@@ -377,20 +377,21 @@ async function persistSettings(settings) {
   };
   const result = await supabase.from('doctor_settings').upsert(payload, { onConflict: 'doctor_user_id' });
   if (result.error) throw result.error;
-  if (typeof settings.onlineStatus === 'boolean') {
-    const availability = await supabase.from('doctor_profiles').update({ availability: settings.onlineStatus ? 'available' : 'offline', accepts_instant: settings.instantConsultations !== false }).eq('user_id', user.id);
+  if (typeof settings.instantConsultations === 'boolean') {
+    const availability = await supabase.from('doctor_profiles').update({ accepts_instant: settings.instantConsultations }).eq('user_id', user.id);
     if(availability.error) throw availability.error;
   }
 }
 
-export function saveDoctorData(name,value) {
-  const uid=getCurrentUser()?.id;
+export function saveDoctorData(name,updater,expectedUserId=null) {
+  const uid=expectedUserId||getCurrentUser()?.id;
   const task=saveQueue.then(async()=>{
     if(!uid||getCurrentUser()?.id!==uid)return false;
     try {
       if(loadingPromise)await loadingPromise;
       if(getCurrentUser()?.id!==uid)return false;
       const previous=loadDoctorData(name);
+      const value=typeof updater==='function'?updater(previous):updater;
       if(name==='consultations')await persistConsultations(previous,value);
       else if(name==='diseases')await persistDiseases(previous,value);
       else if(name==='appointments')await persistAppointments(previous,value);
@@ -417,8 +418,7 @@ export function useDoctorRevision() {
 }
 
 export function updateDoctorData(name, updater) {
-  const current = loadDoctorData(name);
-  return saveDoctorData(name, updater(current));
+  return saveDoctorData(name, updater);
 }
 
 export function subscribeDoctorData(callback) {
