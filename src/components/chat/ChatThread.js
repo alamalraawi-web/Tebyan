@@ -151,7 +151,7 @@ export function ChatThread({
         {error && <p className="tb-chat-alert" role="alert">{error}</p>}
         <div className="tb-chat-scroll" ref={viewport} onScroll={() => { const e = viewport.current; closeToBottom.current = e.scrollHeight - e.scrollTop - e.clientHeight < 140; if (closeToBottom.current) setUnseen(0); }} onLoadCapture={() => { if (closeToBottom.current) scrollBottom(); }} role="log" aria-label="رسائل المحادثة" aria-live="polite" aria-relevant="additions text" aria-busy={loading}>
           {hasMore && <button type="button" className="tb-chat-history" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? 'جارٍ تحميل الرسائل…' : 'تحميل الرسائل الأقدم'}</button>}
-          {loading && !messages.length ? <div className="tb-chat-empty"><RefreshCw className="tb-chat-spin"/><p>جارٍ تحميل المحادثة…</p></div> : !messages.length && <div className="tb-chat-empty"><span className="tb-chat-empty-symbol">💬</span><h3>المحادثة تبدأ هنا</h3><p>{emptyText}</p></div>}
+          {loading && !messages.length ? <div className="tb-chat-empty"><RefreshCw className="tb-chat-spin"/><p>جارٍ تحميل المحادثة…</p></div> : !messages.length && <div className="tb-chat-empty"><span className="tb-chat-empty-symbol">💬</span><h3>{error?'تعذر فتح المحادثة':'المحادثة تبدأ هنا'}</h3><p>{error?'تحقق من الاتصال والصلاحية، ثم أعد تحديث المحادثة.':emptyText}</p></div>}
           {messages.map((message, index) => {
             const id = String(message.id ?? index), day = businessDate(message.createdAt);
             const showDay = index === 0 || day !== previousDay; previousDay = day;

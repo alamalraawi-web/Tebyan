@@ -33,7 +33,7 @@ const DEFAULT_SETTINGS = {
   reportNotifications: true,
   pharmacyNotifications: true,
   lockOnBackground: true,
-  hideSensitivePreview: true,
+  hideSensitivePreview: false,
   largeText: false,
   highContrast: false,
   reducedMotion: false,
@@ -149,7 +149,6 @@ const TEXT = {
     reportNotifications: "تنبيهات جاهزية التقارير",
     pharmacyNotifications: "تنبيهات الصيدلية والطلبات",
     lockOnBackground: "حماية التطبيق عند تركه",
-    hideSensitivePreview: "إخفاء المعاينات الحساسة",
     privacyHint: "تُحفظ تفضيلات الخصوصية في حسابك وتُطبّق على بقية مكونات تبيان.",
     largeText: "تكبير النصوص",
     highContrast: "تباين أوضح",
@@ -204,7 +203,7 @@ const TEXT = {
     themeLight: "Light", themeDark: "Dark", themeSystem: "Automatic", themeHint: "Automatic mode follows your device setting.",
     notificationsEnabled: "Tibyan notifications", appointmentReminders: "Appointments & consultations reminders",
     reportNotifications: "Report-ready alerts", pharmacyNotifications: "Pharmacy & order alerts",
-    lockOnBackground: "Protect app when inactive", hideSensitivePreview: "Hide sensitive previews",
+    lockOnBackground: "Protect app when inactive",
     privacyHint: "Privacy preferences are saved to your account and applied across Tibyan.",
     largeText: "Larger text", highContrast: "Higher contrast", reducedMotion: "Reduce motion & effects",
     dataSaver: "Data saver", autoSync: "Automatic sync", resetSettings: "Restore default settings",
@@ -249,7 +248,7 @@ const TEXT = {
     themeLight: "Clair", themeDark: "Sombre", themeSystem: "Automatique", themeHint: "Le mode automatique suit votre appareil.",
     notificationsEnabled: "Notifications Tibyan", appointmentReminders: "Rappels des rendez-vous",
     reportNotifications: "Alertes de rapports prêts", pharmacyNotifications: "Alertes pharmacie et commandes",
-    lockOnBackground: "Protéger l’application en arrière-plan", hideSensitivePreview: "Masquer les aperçus sensibles",
+    lockOnBackground: "Protéger l’application en arrière-plan",
     privacyHint: "Les préférences de confidentialité sont enregistrées dans votre compte Tibyan.",
     largeText: "Texte plus grand", highContrast: "Contraste renforcé", reducedMotion: "Réduire les animations",
     dataSaver: "Économie de données", autoSync: "Synchronisation automatique", resetSettings: "Réinitialiser les paramètres",
@@ -294,7 +293,7 @@ const TEXT = {
     themeLight: "Claro", themeDark: "Oscuro", themeSystem: "Automático", themeHint: "El modo automático sigue la configuración del dispositivo.",
     notificationsEnabled: "Notificaciones de Tibyan", appointmentReminders: "Recordatorios de citas",
     reportNotifications: "Avisos de informes listos", pharmacyNotifications: "Avisos de farmacia y pedidos",
-    lockOnBackground: "Proteger la app al dejarla", hideSensitivePreview: "Ocultar vistas sensibles",
+    lockOnBackground: "Proteger la app al dejarla",
     privacyHint: "Las preferencias de privacidad se guardan en tu cuenta de Tibyan.",
     largeText: "Texto más grande", highContrast: "Mayor contraste", reducedMotion: "Reducir movimiento",
     dataSaver: "Ahorro de datos", autoSync: "Sincronización automática", resetSettings: "Restablecer ajustes",
@@ -339,7 +338,7 @@ const TEXT = {
     themeLight: "Hell", themeDark: "Dunkel", themeSystem: "Automatisch", themeHint: "Automatisch folgt den Geräteeinstellungen.",
     notificationsEnabled: "Tibyan-Benachrichtigungen", appointmentReminders: "Termin-Erinnerungen",
     reportNotifications: "Hinweise bei fertigen Berichten", pharmacyNotifications: "Apotheken- und Bestellhinweise",
-    lockOnBackground: "App bei Inaktivität schützen", hideSensitivePreview: "Sensible Vorschauen ausblenden",
+    lockOnBackground: "App bei Inaktivität schützen",
     privacyHint: "Datenschutzeinstellungen werden in deinem Tibyan-Konto gespeichert.",
     largeText: "Größere Schrift", highContrast: "Höherer Kontrast", reducedMotion: "Bewegung reduzieren",
     dataSaver: "Datensparmodus", autoSync: "Automatische Synchronisierung", resetSettings: "Standardeinstellungen wiederherstellen",
@@ -384,7 +383,7 @@ const TEXT = {
     themeLight: "Açık", themeDark: "Koyu", themeSystem: "Otomatik", themeHint: "Otomatik mod cihaz ayarını izler.",
     notificationsEnabled: "Tibyan bildirimleri", appointmentReminders: "Randevu hatırlatmaları",
     reportNotifications: "Rapor hazır bildirimleri", pharmacyNotifications: "Eczane ve sipariş bildirimleri",
-    lockOnBackground: "Uygulamadan ayrılınca koru", hideSensitivePreview: "Hassas önizlemeleri gizle",
+    lockOnBackground: "Uygulamadan ayrılınca koru",
     privacyHint: "Gizlilik tercihleri Tibyan hesabınıza kaydedilir.",
     largeText: "Büyük metin", highContrast: "Yüksek kontrast", reducedMotion: "Hareketi azalt",
     dataSaver: "Veri tasarrufu", autoSync: "Otomatik senkronizasyon", resetSettings: "Varsayılan ayarlara dön",
@@ -429,7 +428,7 @@ const TEXT = {
     themeLight: "浅色", themeDark: "深色", themeSystem: "自动", themeHint: "自动模式会跟随设备设置。",
     notificationsEnabled: "Tibyan 通知", appointmentReminders: "预约与咨询提醒",
     reportNotifications: "报告就绪提醒", pharmacyNotifications: "药房与订单提醒",
-    lockOnBackground: "离开应用时保护", hideSensitivePreview: "隐藏敏感预览",
+    lockOnBackground: "离开应用时保护",
     privacyHint: "隐私偏好会保存到您的 Tibyan 帐户，并应用于各个组件。",
     largeText: "放大文字", highContrast: "增强对比度", reducedMotion: "减少动画效果",
     dataSaver: "省流模式", autoSync: "自动同步", resetSettings: "恢复默认设置",
@@ -1211,7 +1210,6 @@ export default function TibyanSettings({ showHeader = true, homePath = "/home" }
         <>
           <div className="tibyan-settings-switches">
             <SettingSwitch label={t.lockOnBackground} checked={settings.lockOnBackground} disabled={loggingOut} onChange={(v) => updateSetting("lockOnBackground", v)} />
-            <SettingSwitch label={t.hideSensitivePreview} checked={settings.hideSensitivePreview} disabled={loggingOut} onChange={(v) => updateSetting("hideSensitivePreview", v)} />
           </div>
           <p className="tibyan-settings-hint">{t.privacyHint}</p>
         </>

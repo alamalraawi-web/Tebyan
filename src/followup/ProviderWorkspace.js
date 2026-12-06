@@ -6,7 +6,7 @@ import { getCurrentUser } from '../auth/authStore.js';
 import { useNotifications } from './Notifications.js';
 import { useRemote } from './useRemote.js';
 import { result, scopeProviderQuery } from './api.js';
-import { SERVICES, serviceTitle, statusLabel, dateLabel, friendlyError, announceRefresh } from './model.js';
+import { SERVICES, serviceTitle, statusLabel, dateLabel, friendlyError, isFollowupAccessError, announceRefresh } from './model.js';
 import { FollowupDetail } from '../pages/PatientFollowupPage.js';
 import { ChatThread, ChatComposer } from '../components/chat/ChatThread.js';
 import './followup.css';
@@ -19,27 +19,28 @@ export default function ProviderWorkspace({kind,title,pharmacy=false,chatMode=['
   useEffect(()=>{setSelected(requested);},[requested,userId]);
   const {data,loading,error,refresh}=useRemote(`provider:${userId}:${kind}:${limit}`,async()=>{
     if(!userId)return [];
-    const user=getCurrentUser();let q=supabase.from(SERVICES[kind].table).select('*').order('updated_at',{ascending:false}).order('id',{ascending:false}).limit(limit);
-    if(pharmacy){
-      let ph=user?.pharmacyId;
-      if(!ph){const staff=await result(supabase.from('pharmacy_staff').select('pharmacy_id').eq('user_id',userId).eq('is_active',true).limit(1).maybeSingle());ph=staff?.pharmacy_id;}
-      if(!ph)throw new Error('لا توجد صيدلية مرتبطة بالحساب.');
-      q=q.eq(kind==='search'?'selected_pharmacy_id':'pharmacy_id',ph);
-      if(kind==='search')q=q.neq('status','ordered');
-    }else if(kind==='nutrition')q=q.eq('specialist_user_id',userId);
-    else if(kind==='consultation')q=q.or(`doctor_user_id.eq.${userId},transferred_to_doctor_id.eq.${userId}`);
-    else q=q.eq('doctor_user_id',userId);
-    return await result(q)||[];
-  });
+    const user=getCurrentUser();
+    if(user?.id!==userId)throw new Error('SESSION_CHANGED');
+    let q=supabase.from(SERVICES[kind].table).select('*').order('updated_at',{ascending:false}).order('id',{ascending:false}).limit(limit);
+    ({query:q}=await scopeProviderQuery(q,kind,user));
+    if(pharmacy&&kind==='search')q=q.neq('status','ordered');
+    const records=await result(q);
+    if(getCurrentUser()?.id!==userId)throw new Error('SESSION_CHANGED');
+    return records||[];
+  },30000,isFollowupAccessError);
   const rows=(data||[]).filter(r=>!filter.trim()||[r.patient_name,r.customer_name,r.question,r.medicine_name,r[SERVICES[kind].code],r.topic].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   const item=(data||[]).find(r=>r.id===selected||r[SERVICES[kind].code]===selected)||(!selected&&!chatMode?rows[0]:null);
   // Deep links to older records are fetched separately rather than lost behind the page limit.
   const {data:deep,error:deepError,loading:deepLoading,refresh:refreshDeep}=useRemote(`deep:${userId}:${kind}:${selected}`,async()=>{
     if(!selected||!userId||item?.id)return null;
     const field=/^[0-9a-f-]{36}$/i.test(selected)?'id':SERVICES[kind].code;
-    const scoped = await scopeProviderQuery(supabase.from(SERVICES[kind].table).select('id').eq(field, selected), kind);
-    return await result(scoped.maybeSingle());
-  });
+    const user=getCurrentUser();
+    if(user?.id!==userId)throw new Error('SESSION_CHANGED');
+    const {query:scoped} = await scopeProviderQuery(supabase.from(SERVICES[kind].table).select('id').eq(field, selected), kind,user);
+    const record=await result(scoped.maybeSingle());
+    if(getCurrentUser()?.id!==userId)throw new Error('SESSION_CHANGED');
+    return record;
+  },30000,true);
   const selectedId=item?.id||deep?.id;
   useEffect(()=>{if(!chatMode&&!selected&&data?.[0]?.id)setSelected(data[0].id);},[chatMode,selected,data]);
   const choose = row => {
@@ -67,7 +68,7 @@ export default function ProviderWorkspace({kind,title,pharmacy=false,chatMode=['
     if(!chatMode)return <button type="button" className={`tf-choice ${selectedId===row.id?'active':''}`} key={row.id} onClick={()=>choose(row)}><strong data-tibyan-sensitive-preview="true">{name}</strong><small>{row[SERVICES[kind].code]}</small><span>{statusLabel(row.status)}</span><time>{dateLabel(row.created_at)}</time></button>;
     return <button type="button" className={`tf-choice tf-chat-choice tf-chat-list-item ${selectedId===row.id?'active':''}`} key={row.id} onClick={()=>choose(row)} aria-current={selectedId===row.id?'true':undefined}>
       <span className="tf-chat-contact-avatar tf-chat-list-avatar" aria-hidden="true">{name.trim().slice(0,1)}</span>
-      <span className="tf-chat-choice-copy tf-chat-list-copy"><strong data-tibyan-sensitive-preview="true">{name}</strong><small>{row[SERVICES[kind].code]}</small><span className="tf-chat-choice-meta tf-chat-list-meta"><span>{statusLabel(row.status)}</span><time>{dateLabel(row.updated_at||row.created_at)}</time></span></span>
+      <span className="tf-chat-choice-copy tf-chat-list-copy"><strong>{name}</strong><small>{row[SERVICES[kind].code]}</small><span className="tf-chat-choice-meta tf-chat-list-meta"><span>{statusLabel(row.status)}</span><time>{dateLabel(row.updated_at||row.created_at)}</time></span></span>
       {unread&&<span className="tf-chat-unread" aria-label="تحديث غير مقروء" title="تحديث غير مقروء"/>}
     </button>;
   });
@@ -81,7 +82,7 @@ export default function ProviderWorkspace({kind,title,pharmacy=false,chatMode=['
     {chatMode?<div className="tf-chat-contacts tf-provider-list">{choices}</div>:choices}
     {data?.length>=limit&&<button type="button" className="tf-button" onClick={()=>setLimit(value=>value+60)}>تحميل الأقدم</button>}
   </aside>;
-  const detail=selectedId?<><FollowupDetail key={`${userId}:${kind}:${selectedId}`} kind={kind} id={selectedId} provider onBack={backToList}/>{kind==='nutrition'&&<NutritionResponse key={`${userId}:${selectedId}`} id={selectedId}/>}</>:chatMode?<ChatThread threadKey={`empty:${userId}:${kind}:${selected}`} title={title||SERVICES[kind].label} subtitle={selected?'فتح المحادثة':'رسائلك ومتابعاتك'} onBack={selected?backToList:undefined} onRefresh={refreshAll} loading={Boolean(selected&&(loading||deepLoading))} error={selected?(deepError||error):''} emptyText={selected?'المحادثة غير موجودة أو لا تتوفر صلاحية لفتحها.':'اختر محادثة من القائمة لعرض الرسائل والرد عليها.'}/>:<p className="tf-panel tf-empty">{selected&&!loading&&!deepLoading?'السجل غير موجود أو ليست لديك صلاحية الوصول إليه.':'اختر طلبًا لمراجعته والرد عليه.'}</p>;
+  const detail=selectedId?<><FollowupDetail key={`${userId}:${kind}:${selectedId}`} kind={kind} id={selectedId} provider onBack={backToList}/>{kind==='nutrition'&&<NutritionResponse key={`${userId}:${selectedId}`} id={selectedId}/>}</>:chatMode?<ChatThread threadKey={`empty:${userId}:${kind}:${selected}`} title={title||SERVICES[kind].label} subtitle={selected?'فتح المحادثة':'رسائلك ومتابعاتك'} onBack={selected?backToList:undefined} onRefresh={refreshAll} loading={Boolean(selected&&(loading||deepLoading))} error={selected?(deepError||error):''} emptyText={selected?'المحادثة غير موجودة أو لا تتوفر صلاحية لفتحها.':'اختر محادثة من القائمة لعرض الرسائل والرد عليها.'} footer={selected&&!loading&&!deepLoading?<div className="tf-chat-readonly"><button type="button" className="tf-button" onClick={refreshAll}>إعادة فتح المحادثة</button></div>:null}/>:<p className="tf-panel tf-empty">{selected&&!loading&&!deepLoading?'السجل غير موجود أو ليست لديك صلاحية الوصول إليه.':'اختر طلبًا لمراجعته والرد عليه.'}</p>;
   return <div className={`${chatMode?'tf-provider-chat':''} ${chatMode&&selected?'thread-open':''}`} dir="rtl">
     {(!chatMode||!selected)&&<><div className="tf-provider-links tf-actions">{pharmacy?<><Link to="/pharmacy/orders">طلبات الشراء</Link><Link to="/pharmacy/review-requests">مراجعة الصور والتقارير</Link><Link to="/pharmacy/consultations">الاستشارات</Link><Link to="/pharmacy/messages">المحادثات</Link></>:<><Link to="/doctor/consultations">الاستشارات</Link><Link to="/doctor/appointments">المواعيد</Link><Link to="/doctor/nutrition">طلبات التغذية</Link></>}</div>
       {!chatMode&&<header className="tf-heading"><div><h1>{title||SERVICES[kind].label}</h1><p>راجع الطلبات وتفاصيلها وتابع الردود من مكان واحد.</p></div><button className="tf-button" onClick={refreshAll}><RefreshCw size={16}/>تحديث</button></header>}

@@ -56,7 +56,10 @@ export default function DoctorLayout() {
     }).catch(() => { if (active && getCurrentUser()?.id === uid) setAvatar(null); });
     return () => { active = false; };
   }, [user?.id, user?.avatarPath]);
-  const avatarUrl = avatar?.uid === user?.id && avatar?.path === user?.avatarPath ? avatar.url : '';
+  // When both session and avatar are absent, undefined === undefined is true.
+  // Require an actual avatar and authenticated account before reading its URL.
+  const avatarUrl = avatar && user?.id && avatar.uid === user.id && avatar.path === user.avatarPath
+    ? (avatar.url || '') : '';
 
   const [online, setOnlineState] = useState(user?.availability === 'available');
   const [savingAvailability, setSavingAvailability] = useState(false);

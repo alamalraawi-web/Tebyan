@@ -34,11 +34,19 @@ export function dateLabel(value) {
 export function serviceTitle(kind, row) {
   return row.topic || row.title || row.medicine_name || row.goal || SERVICES[kind]?.label || 'متابعة الطلب';
 }
+// Preserve drafts and valid same-account snapshots on a temporary network error,
+// but never keep showing a record after the server or session denies access.
+export function isFollowupAccessError(error) {
+  const code=String(error?.code||'');
+  const message=String(error?.message||error||'');
+  return ['SESSION_CHANGED','FOLLOWUP_NOT_ALLOWED','42501','PGRST301','PGRST302','PGRST303'].includes(code)
+    || /SESSION_CHANGED|NO_SESSION|JWT|not authenticated|permission denied|row.level security|Not allowed|لا تملك صلاحية|لا توجد صيدلية مرتبطة|غير مصرح|ليس لديك صلاحية/i.test(message);
+}
 export function friendlyError(error) {
   const text = String(error?.message || error || '');
   if (/PGRST202|PGRST205|42883|42P01/.test(String(error?.code)) || /tibyan_.*(schema cache|does not exist)/i.test(text))
     return 'يلزم تشغيل ملف database/01_followup_notifications.sql في Supabase أولاً، ثم إعادة المحاولة.';
-  if (/JWT|not authenticated|NO_SESSION/i.test(text)) return 'انتهت جلسة الدخول. سجّل الدخول مجددًا.';
+  if (/JWT|not authenticated|NO_SESSION|SESSION_CHANGED/i.test(text)) return 'انتهت جلسة الدخول. سجّل الدخول مجددًا.';
   if (/Failed to fetch|NetworkError|network|fetch failed/i.test(text)) return 'تعذر الاتصال. تحقق من الإنترنت ثم أعد المحاولة.';
   if (/closed/i.test(text)) return 'هذه الاستشارة مغلقة. أنشئ استشارة جديدة للمتابعة.';
   if (/Not allowed|42501|permission|row-level security/i.test(`${error?.code || ''} ${text}`)) return 'لا توجد صلاحية لهذا السجل، أو يحتاج تحديث قاعدة البيانات إلى المراجعة.';

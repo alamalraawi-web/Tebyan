@@ -12,7 +12,7 @@ const DEFAULT_SETTINGS = {
   highContrast: false,
   reducedMotion: false,
   dataSaver: false,
-  hideSensitivePreview: true,
+  hideSensitivePreview: false,
   lockOnBackground: true,
 };
 
@@ -61,7 +61,7 @@ function applySavedSettings(settings = readSavedSettings()) {
   root.classList.toggle("tibyan-high-contrast", Boolean(settings.highContrast));
   root.classList.toggle("tibyan-reduced-motion", Boolean(settings.reducedMotion));
   root.classList.toggle("tibyan-data-saver", Boolean(settings.dataSaver));
-  root.classList.toggle("tibyan-hide-sensitive-preview", Boolean(settings.hideSensitivePreview));
+  root.classList.remove("tibyan-hide-sensitive-preview");
   root.classList.toggle("tibyan-privacy-lock", Boolean(settings.lockOnBackground));
 }
 
