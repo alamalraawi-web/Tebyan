@@ -5,6 +5,7 @@ import {
   lazy,
   memo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -206,7 +207,7 @@ const TIBYAN_DEFAULT_SETTINGS = {
   reportNotifications: true,
   pharmacyNotifications: true,
   lockOnBackground: true,
-  hideSensitivePreview: true,
+  hideSensitivePreview: false,
   largeText: false,
   highContrast: false,
   reducedMotion: false,
@@ -514,10 +515,7 @@ function applyTibyanRootSettings(settings, pathname) {
   root.classList.toggle("tibyan-high-contrast", Boolean(settings.highContrast));
   root.classList.toggle("tibyan-reduced-motion", Boolean(settings.reducedMotion));
   root.classList.toggle("tibyan-data-saver", Boolean(settings.dataSaver));
-  root.classList.toggle(
-    "tibyan-hide-sensitive-preview",
-    Boolean(settings.hideSensitivePreview)
-  );
+  root.classList.remove("tibyan-hide-sensitive-preview");
 
   window.__TIBYAN_SETTINGS__ = {
     ...settings,
@@ -1727,15 +1725,6 @@ function GlobalTibyanSettings({ pathname }) {
           scroll-behavior: auto !important;
         }
 
-        html.tibyan-hide-sensitive-preview
-          :where(
-            [data-tibyan-sensitive-preview="true"],
-            [class*="sensitive-preview" i]
-          ) {
-          filter: blur(9px) !important;
-          user-select: none !important;
-        }
-
         html.tibyan-privacy-covered #root > :not(.tibyan-global-privacy-lock):not(style),
         html.tibyan-privacy-covered #root > :not(.tibyan-global-privacy-lock):not(style) *,
         html.tibyan-privacy-covered body > :not(#root):not(.tibyan-global-privacy-lock):not(script):not(style),
@@ -1805,6 +1794,39 @@ function GlobalTibyanSettings({ pathname }) {
 
 function AppContent() {
   const location = useLocation();
+  // Only these three patient assistants own the entire viewport.
+  const fullScreenAssistant = /^\/main\/specialist-ai\/(general|nutrition|pharmacy)\/?$/.test(location.pathname);
+
+  useLayoutEffect(() => {
+    if (!fullScreenAssistant) return undefined;
+    const root = document.documentElement;
+    const viewport = window.visualViewport;
+    root.classList.add("tibyan-specialist-fullscreen");
+    // On mobile, the visual viewport can shrink when the keyboard opens
+    // even if the layout viewport (including 100dvh) remains unchanged.
+    const syncViewport = () => {
+      if (viewport && Math.abs(viewport.scale - 1) < 0.01 && viewport.height > 0) {
+        root.style.setProperty("--tibyan-specialist-height", `${viewport.height}px`);
+        root.style.setProperty("--tibyan-specialist-top", `${viewport.offsetTop}px`);
+      } else {
+        // Do not counteract accessibility pinch-zoom.
+        root.style.removeProperty("--tibyan-specialist-height");
+        root.style.removeProperty("--tibyan-specialist-top");
+      }
+    };
+    syncViewport();
+    viewport?.addEventListener("resize", syncViewport);
+    viewport?.addEventListener("scroll", syncViewport);
+    window.addEventListener("resize", syncViewport);
+    return () => {
+      viewport?.removeEventListener("resize", syncViewport);
+      viewport?.removeEventListener("scroll", syncViewport);
+      window.removeEventListener("resize", syncViewport);
+      root.classList.remove("tibyan-specialist-fullscreen");
+      root.style.removeProperty("--tibyan-specialist-height");
+      root.style.removeProperty("--tibyan-specialist-top");
+    };
+  }, [fullScreenAssistant]);
   const selectedPatientChat = /^\/main\/follow-up\/(consultation|conversation|order|search)\/[^/]+\/?$/.test(location.pathname)
     || (location.pathname.replace(/\/$/, "") === "/main/facility-bookings" && Boolean(new URLSearchParams(location.search).get("chat")));
 
@@ -1817,6 +1839,7 @@ function AppContent() {
     "/main/settings",
     "/admin/login",
   ].includes(location.pathname)
+    || fullScreenAssistant
     || selectedPatientChat
     || location.pathname.startsWith("/doctor/")
     || location.pathname === "/admin"

@@ -41,7 +41,7 @@ function FacilityBookingThread({ booking, owner, userId, onBack, details }) {
   }, []);
 
   const markVisible = useCallback(async () => {
-    if (!isCurrent() || !canPoll.current || readLock.current || document.hidden || !document.hasFocus() || Date.now() < readRetryAt.current) return;
+    if (!isCurrent() || !canPoll.current || readLock.current || document.hidden || !document.hasFocus() || document.documentElement.classList.contains('tibyan-privacy-covered') || Date.now() < readRetryAt.current) return;
     const visibleIds = new Set(visible.current);
     const ids = messagesRef.current.filter(message => visibleIds.has(String(message.id))
       && message.sender_role !== party && !message.read_at && !marked.current.has(message.id)).slice(0, 100).map(message => message.id);
@@ -82,7 +82,9 @@ function FacilityBookingThread({ booking, owner, userId, onBack, details }) {
     } catch (failure) {
       if (isCurrent() && epoch.current === generation) {
         setError(facilityChatError(failure));
-        if (failure?.message === 'SESSION_CHANGED') setReady(false);
+        setReady(false);
+        const accessLost = failure?.message === 'SESSION_CHANGED' || /FACILITY_CHAT_NOT_ALLOWED|JWT|not authenticated|permission denied|row.level security/i.test(String(failure?.message||'')) || /42501|PGRST202|PGRST205|42P01|42883/.test(String(failure?.code || ''));
+        if (accessLost) { historyVersion.current += 1; publish(() => []); setHasMore(false); setReplyTo(null); }
         if (failure?.message === 'SESSION_CHANGED' || /PGRST202|PGRST205|42P01|42883/.test(String(failure?.code || ''))) canPoll.current = false;
       }
     } finally {
@@ -179,9 +181,9 @@ function FacilityBookingThread({ booking, owner, userId, onBack, details }) {
       onBack={onBack} onRefresh={() => void refresh()} refreshing={refreshing} messages={messages} loading={loading} error={error}
       hasMore={hasMore} onLoadMore={() => void loadMore()} loadingMore={loadingMore} onVisibleMessages={onVisibleMessages}
       details={details} detailsTitle="تفاصيل الحجز وإجراءاته"
-      onReply={message => { if (!sending) setReplyTo({ author: message.author, body: message.body || 'مرفق' }); }}
+      onReply={ready && !sending ? message => { if (!sending) setReplyTo({ author: message.author, body: message.body || 'مرفق' }); } : undefined}
       emptyText="تواصل هنا بشأن هذا الحجز. الرسائل والمرفقات تظهر للمريض والمنشأة المرتبطين به."
-      footer={<>{readWarning && <p className="tb-chat-alert" role="status">{readWarning}</p>}<ChatComposer scopeKey={scopeKey}
+      footer={<>{!ready&&!loading&&<div className="tf-chat-readonly"><button type="button" className="tf-button" disabled={refreshing} onClick={()=>void refresh()}>إعادة فتح المحادثة</button></div>}{readWarning && <p className="tb-chat-alert" role="status">{readWarning}</p>}<ChatComposer scopeKey={scopeKey}
         value={text} onChange={setText} onSubmit={send} sending={sending} error={sendError} disabled={!ready || loading}
         attachment={attachment} onAttachmentChange={file => { if (!sendLock.current) { setAttachment(file); setSendError(''); } }}
         allowAttachments allowVoice accept={FACILITY_CHAT_ACCEPT} maxBytes={FACILITY_CHAT_MAX_BYTES}
@@ -212,9 +214,9 @@ export function FacilityChatInbox({ bookings, owner = false, selectedId = '', on
       const active = String(booking.id) === String(selectedId);
       return <button type="button" className={'tfac-chat-choice' + (active ? ' active' : '')} key={booking.id}
         aria-pressed={active} onClick={() => onSelect(booking)}>
-        <span className="tfac-chat-avatar" aria-hidden="true" data-tibyan-sensitive-preview="true">{String(name).trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('')}</span>
-        <span className="tfac-chat-choice-copy"><strong data-tibyan-sensitive-preview="true">{name}</strong>
-          <small data-tibyan-sensitive-preview="true">{booking.service_name}</small>
+        <span className="tfac-chat-avatar" aria-hidden="true">{String(name).trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('')}</span>
+        <span className="tfac-chat-choice-copy"><strong>{name}</strong>
+          <small>{booking.service_name}</small>
           <span>{Object.prototype.hasOwnProperty.call(statusNames, booking.status) ? statusNames[booking.status] : String(booking.status || 'حجز مسجل')}</span></span>
         <time>{booking.requested_date}</time>
       </button>;

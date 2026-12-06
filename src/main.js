@@ -69,10 +69,8 @@ function applyInitialSettings() {
     "tibyan-data-saver",
     Boolean(settings.dataSaver)
   );
-  root.classList.toggle(
-    "tibyan-hide-sensitive-preview",
-    Boolean(settings.hideSensitivePreview)
-  );
+  // Ignore obsolete preview masking preferences from older builds.
+  root.classList.remove("tibyan-hide-sensitive-preview");
 }
 
 applyInitialSettings();

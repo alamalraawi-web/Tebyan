@@ -33,10 +33,16 @@ export async function listFollowups(kinds, limit = 30) {
 // A provider must belong to the assigned doctor or pharmacy. Client-side
 // filters complement, but never replace, Supabase RLS policies.
 export async function scopeProviderQuery(query, kind, user = currentUser()) {
+  // PostgREST query builders are thenables. Returning one directly from an
+  // async function executes it before the caller can append maybeSingle/select.
+  const wrap = scoped => {
+    if (getCurrentUser()?.id !== user.id) throw new Error('SESSION_CHANGED');
+    return { query: scoped };
+  };
   if (user.role === 'doctor') {
-    if (kind === 'nutrition') return query.eq('specialist_user_id', user.id);
-    if (kind === 'consultation') return query.or(`doctor_user_id.eq.${user.id},transferred_to_doctor_id.eq.${user.id}`);
-    if (kind === 'appointment') return query.eq('doctor_user_id', user.id);
+    if (kind === 'nutrition') return wrap(query.eq('specialist_user_id', user.id));
+    if (kind === 'consultation') return wrap(query.or(`doctor_user_id.eq.${user.id},transferred_to_doctor_id.eq.${user.id}`));
+    if (kind === 'appointment') return wrap(query.eq('doctor_user_id', user.id));
     throw new Error('غير مصرح لهذا الحساب بمتابعة هذا النوع من الطلبات.');
   }
   if (user.role === 'pharmacist') {
@@ -48,42 +54,48 @@ export async function scopeProviderQuery(query, kind, user = currentUser()) {
       pharmacyId = staff?.pharmacy_id;
     }
     if (!pharmacyId) throw new Error('لا توجد صيدلية مرتبطة بهذا الحساب.');
-    return query.eq(kind === 'search' ? 'selected_pharmacy_id' : 'pharmacy_id', pharmacyId);
+    return wrap(query.eq(kind === 'search' ? 'selected_pharmacy_id' : 'pharmacy_id', pharmacyId));
   }
   throw new Error('ليس لديك صلاحية عرض طلبات مقدمي الخدمة.');
 }
 export async function followupDetail(kind, id, provider = false) {
-  const uid = currentUser().id, service = SERVICES[kind];
+  const actor = currentUser(), uid = actor.id, service = SERVICES[kind];
   if (!service || !isUuid(id)) throw new Error('رابط المتابعة غير صحيح.');
-  const cutoff = await result(supabase.rpc('tibyan_server_time'));
   let query = supabase.from(service.table).select('*').eq('id',id);
-  if (provider) query = await scopeProviderQuery(query, kind);
+  if (provider) ({query} = await scopeProviderQuery(query, kind, actor));
   else query = query.eq(service.owner,uid);
+  await requireMessageSession(uid);
   const row = await result(query.maybeSingle());
-  if (!row) throw new Error('السجل غير موجود، أو لا تملك صلاحية الاطلاع عليه.');
-  const data = { row, kind, id, cutoff, activity: [], messages: [], items: [], attachments: [], relations: [], notes: [] };
+  if (!row) throw Object.assign(new Error('السجل غير موجود، أو لا تملك صلاحية الاطلاع عليه.'),{code:'FOLLOWUP_NOT_ALLOWED'});
+  const data = { row, kind, id, cutoff:null, activity: [], messages: [], items: [], attachments: [], relations: [], notes: [], contextWarnings: [] };
   const tasks = [];
-  const load = (name,q) => tasks.push(result(q).then(value => { data[name] = value || []; }));
-  tasks.push(allRows(()=>supabase.from('service_activity').select('*').eq('kind',kind).eq('service_id',id).order('created_at',{ascending:true}).order('id',{ascending:true})).then(rows=>{data.activity=rows;}));
+  // A missing directory entry or ancillary timeline must not hide an authorized
+  // message thread. The record and actual message reads remain mandatory.
+  const optional = (label, work) => tasks.push(Promise.resolve(work).catch(() => { data.contextWarnings.push(label); }));
+  const load = (name,q,label) => optional(label, result(q).then(value => { data[name] = value || []; }));
+  optional('تأكيد وقت القراءة', result(supabase.rpc('tibyan_server_time')).then(value=>{data.cutoff=value;}));
+  optional('سجل المتابعة',allRows(()=>supabase.from('service_activity').select('*').eq('kind',kind).eq('service_id',id).order('created_at',{ascending:true}).order('id',{ascending:true})).then(rows=>{data.activity=rows;}));
   if (kind === 'order') {
-    load('items',supabase.from('pharmacy_order_items').select('*').eq('order_id',id));
-    load('timeline',supabase.from('pharmacy_order_timeline').select('*').eq('order_id',id).order('created_at',{ascending:true}));
-    load('prescriptions',supabase.from('prescriptions').select('*').eq('order_id',id).order('created_at',{ascending:true}));
-    const conversations = await result(supabase.from('pharmacy_conversations').select('id').eq('order_id',id));
-    const ids = (conversations || []).map(c=>c.id);
-    if (ids.length) tasks.push(allRows(()=>supabase.from('pharmacy_messages').select('*').in('conversation_id',ids).order('created_at',{ascending:true}).order('id',{ascending:true})).then(rows=>{data.messages=rows;}));
+    load('items',supabase.from('pharmacy_order_items').select('*').eq('order_id',id),'أصناف الطلب');
+    load('timeline',supabase.from('pharmacy_order_timeline').select('*').eq('order_id',id).order('created_at',{ascending:true}),'تسلسل الطلب');
+    load('prescriptions',supabase.from('prescriptions').select('*').eq('order_id',id).order('created_at',{ascending:true}),'الوصفات المرفقة');
+    tasks.push(result(supabase.from('pharmacy_conversations').select('id').eq('order_id',id)).then(async conversations=>{
+      const ids=(conversations||[]).map(c=>c.id);
+      if(ids.length)data.messages=await allRows(()=>supabase.from('pharmacy_messages').select('*').in('conversation_id',ids).order('created_at',{ascending:true}).order('id',{ascending:true}));
+    }));
   }
   if (kind === 'consultation') {
     tasks.push(allRows(()=>supabase.from('consultation_messages').select('*').eq('consultation_id',id).order('created_at',{ascending:true}).order('id',{ascending:true})).then(rows=>{data.messages=rows;}));
-    load('notes',supabase.from('consultation_notes').select('*').eq('consultation_id',id).eq('visible_to_patient',true).order('created_at',{ascending:true}));
+    load('notes',supabase.from('consultation_notes').select('*').eq('consultation_id',id).eq('visible_to_patient',true).order('created_at',{ascending:true}),'الملاحظات المشتركة');
   }
   if (kind === 'conversation') tasks.push(allRows(()=>supabase.from('pharmacy_messages').select('*').eq('conversation_id',id).order('created_at',{ascending:true}).order('id',{ascending:true})).then(rows=>{data.messages=rows;}));
-  if (kind === 'appointment') load('relations',supabase.from('consultations').select('id,topic,status').eq('appointment_id',id));
+  if (kind === 'appointment') load('relations',supabase.from('consultations').select('id,topic,status').eq('appointment_id',id),'الاستشارة المرتبطة');
   const phId = row.pharmacy_id || row.selected_pharmacy_id;
-  if (phId) tasks.push(result(supabase.from('pharmacy_directory').select('pharmacy_id,name').eq('pharmacy_id',phId).maybeSingle()).then(v=>{data.providerName=v?.name||'الصيدلية';}));
+  if (phId) optional('اسم الصيدلية',result(supabase.from('pharmacy_directory').select('pharmacy_id,name').eq('pharmacy_id',phId).maybeSingle()).then(v=>{data.providerName=v?.name||'الصيدلية';}));
   const docId = row.transferred_to_doctor_id || row.doctor_user_id || row.specialist_user_id;
-  if (docId) tasks.push(result(supabase.from('doctor_directory').select('doctor_id,full_name').eq('doctor_id',docId).maybeSingle()).then(v=>{data.providerName=v?.full_name||'الطبيب';}));
+  if (docId) optional('اسم الطبيب',result(supabase.from('doctor_directory').select('doctor_id,full_name').eq('doctor_id',docId).maybeSingle()).then(v=>{data.providerName=v?.full_name||'الطبيب';}));
   await Promise.all(tasks);
+  await requireMessageSession(uid);
   const addFile = (bucket,path,name) => { if (path && !data.attachments.some(a=>a.path===path && a.bucket===bucket)) data.attachments.push({bucket,path,name:name||'مرفق'}); };
   if (kind==='search' || kind==='order') {
     const source = kind==='order' ? (row.metadata||{}) : row;
@@ -102,13 +114,15 @@ export async function followupDetail(kind, id, provider = false) {
   data.messages.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
   return data;
 }
-export async function markFollowupRead(kind,id,cutoff,visible={}) {
+export async function markFollowupRead(kind,id,cutoff,visible={},expectedUserId=currentUser().id) {
+  await requireMessageSession(expectedUserId);
   await result(supabase.rpc('tibyan_mark_followup_read',{
     p_kind:kind,p_id:id,p_before:cutoff,
     p_message_ids:(visible.messages||[]).map(m=>m.id).filter(isUuid),
     p_activity_ids:(visible.activity||[]).map(a=>a.id).filter(isUuid),
     p_notice_ids:(visible.noticeIds||[]).filter(isUuid),
   }));
+  await requireMessageSession(expectedUserId);
   window.dispatchEvent(new Event('tibyan:notifications-refresh'));
 }
 async function requireMessageSession(userId) {
@@ -117,6 +131,17 @@ async function requireMessageSession(userId) {
   const {data,error}=await supabase.auth.getSession();
   if(error)throw error;
   if(getCurrentUser()?.id!==userId||data?.session?.user?.id!==userId)throw changed();
+}
+export async function updateFollowupStatus(kind,id,status,provider,actor=currentUser()) {
+  if (!SERVICES[kind] || !isUuid(id)) throw new Error('رابط المتابعة غير صحيح.');
+  let query=supabase.from(SERVICES[kind].table).update({status}).eq('id',id);
+  if(provider)({query}=await scopeProviderQuery(query,kind,actor));
+  else query=query.eq(SERVICES[kind].owner,actor.id);
+  await requireMessageSession(actor.id);
+  const saved=await result(query.select('id').single());
+  await requireMessageSession(actor.id);
+  if(saved?.id!==id)throw new Error('تعذر تأكيد تحديث حالة الطلب. حدّث المحادثة وأعد المحاولة.');
+  return saved;
 }
 export async function sendFollowup(kind,id,messageId,body,file=null,expectedUserId=null) {
   const actorId=expectedUserId||currentUser().id;

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
-import TibyanHeader from "../components/TibyanHeader";
 import { AssistantAvatar, AssistantBackdrop, AssistantSendIcon, AssistantCloseIcon } from "../components/SpecialistAssistantVisuals.js";
 import { supabase } from "../lib/supabaseClient";
 import { getTibyanLanguageInstruction } from "../lib/language.js";
@@ -575,7 +574,6 @@ export default function NutritionAiPage() {
 
   return (
     <>
-      <TibyanHeader />
       <SpecialistConversation key={'nutrition'} config={CONFIG} initialDraft={initialDraft} />
     </>
   );

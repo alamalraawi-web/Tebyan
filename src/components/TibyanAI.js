@@ -5,9 +5,7 @@ import { supabase } from "../lib/supabaseClient.js";
 import { getTibyanLanguageInstruction } from "../lib/language.js";
 import { useAiHistory, beginAiTurn, isAiTurnCurrent, appendAiReply } from "../lib/aiLocalHistory.js";
 
-// AI requests go through an authenticated server function. Never expose provider keys in VITE_*.
-const GOOGLE_AI_MODELS = ["server-configured"];
-const GOOGLE_AI_RETRY_DELAYS = [];
+
 
 const TIBYAN_AI_SYSTEM_PROMPT = `
 أنت "مساعد تبيان الذكي"، الدليل الرسمي داخل مشروع تبيان.

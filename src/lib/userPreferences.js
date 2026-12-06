@@ -12,7 +12,7 @@ export const DEFAULT_USER_PREFERENCES = Object.freeze({
   reportNotifications: true,
   pharmacyNotifications: true,
   lockOnBackground: true,
-  hideSensitivePreview: true,
+  hideSensitivePreview: false,
   largeText: false,
   highContrast: false,
   reducedMotion: false,
@@ -127,7 +127,12 @@ export function normalizeUserPreferences(input = {}) {
   normalized.reportNotifications = normalizeBoolean(normalized.reportNotifications, DEFAULT_USER_PREFERENCES.reportNotifications);
   normalized.pharmacyNotifications = normalizeBoolean(normalized.pharmacyNotifications, DEFAULT_USER_PREFERENCES.pharmacyNotifications);
   normalized.lockOnBackground = normalizeBoolean(normalized.lockOnBackground, DEFAULT_USER_PREFERENCES.lockOnBackground);
-  normalized.hideSensitivePreview = normalizeBoolean(normalized.hideSensitivePreview, DEFAULT_USER_PREFERENCES.hideSensitivePreview);
+  // Preview masking was retired. Keep the preference key for compatibility
+  // with existing Supabase rows and legacy local settings, but never apply it.
+  normalized.hideSensitivePreview = false;
+  if (Object.prototype.hasOwnProperty.call(normalized, "hide_sensitive_preview")) {
+    normalized.hide_sensitive_preview = false;
+  }
   normalized.largeText = normalizeBoolean(normalized.largeText, DEFAULT_USER_PREFERENCES.largeText);
   normalized.highContrast = normalizeBoolean(normalized.highContrast, DEFAULT_USER_PREFERENCES.highContrast);
   normalized.reducedMotion = normalizeBoolean(normalized.reducedMotion, DEFAULT_USER_PREFERENCES.reducedMotion);
